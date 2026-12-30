@@ -33,7 +33,23 @@ Tài liệu ghi nhớ toàn bộ **Skills**, **Plugins**, và **Quy chuẩn kỹ
 - **`/apple-design`** & **`/ios-hig-design`**: Thanh bên bán trong suốt (`backdrop-filter`), chuyển động lò xo không nảy quá đà (`bounce: 0`), phản hồi chạm tức thì, optical tracking & `tabular-nums` cho số tiền VND/giờ công, tôn trọng `prefers-reduced-motion` và `prefers-reduced-transparency`.
 - **`/modern-web-guidance`**: Tra cứu `npx -y modern-web-guidance@latest search/retrieve` trước khi làm HTML/CSS/form/dialog/accessibility (ví dụ `:user-invalid`, semantic labels, ARIA).
 
-### D. Kiểm thử E2E & Xác minh Giao diện
+### D. Stack Chuyên sâu (Cài từ `skills.sh` cho Production QHrm)
+- **NestJS & Testing**:
+  - **`nestjs-best-practices`** (`kadajett/agent-nestjs-skills`): Chuẩn DI, Guards, Pipes, Exception Filters, Modular Monolith.
+  - **`nestjs-production`** & **`nestjs-auth`** (`nestjs/agent-skills`): Production hardening và OIDC/JWT Auth Guard cho NestJS.
+  - **`vitest`** (`antfu/skills`): Chuẩn viết unit & integration tests với Vitest.
+- **PostgreSQL, RLS & Drizzle ORM**:
+  - **`supabase-postgres-best-practices`** (`supabase/agent-skills`): Tối ưu PostgreSQL RLS, index, connection pooling & hiệu năng đa tenant.
+  - **`drizzle`** (`lobehub/lobehub`): Schema, relation, transaction & typed queries với Drizzle ORM.
+  - **`database-migrations`** (`affaan-m/ecc`): Migration an toàn zero-downtime (expand-contract) khi đã có dữ liệu khách hàng thật.
+- **Next.js App Router**:
+  - **`nextjs-app-router-patterns`** (`wshobson/agents`): Đa trang App Router, layouts, Server/Client boundaries & caching.
+- **Bảo mật, Docker Production & Observability**:
+  - **`security-audit`** (`cloudflare/security-audit-skill`) & **`security-and-hardening`** (`addyosmani/agent-skills`): Kiểm toán & gia cố bảo mật API, auth, phân quyền và chống rò rỉ đa tenant.
+  - **`multi-stage-dockerfile`** (`github/awesome-copilot`) & **`docker-compose-patterns`** (`docker/skills`): Build image tối ưu non-root và cấu hình Compose chuẩn production.
+  - **`database-observability`** (`grafana/skills`): Giám sát PostgreSQL đồng bộ với stack Prometheus/Grafana của `D:\hoapuiii\Code\SSO`.
+
+### E. Kiểm thử E2E & Xác minh Giao diện
 - **`/webapp-testing`**: Kiểm chứng trực tiếp ứng dụng web trên trình duyệt (console errors, network, tương tác thật, persistence sau reload, ảnh chụp bằng chứng).
 
 ---
