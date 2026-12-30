@@ -1,0 +1,64 @@
+import { describe, it, expect } from 'vitest';
+import {
+  validateHrDocumentUpload,
+  encryptDocumentBuffer,
+  decryptDocumentBuffer,
+  canDownloadRawDocument,
+  auditEmployeeDocuments,
+} from './document-vault';
+
+describe('Encrypted HR Document Vault & Missing-File Compliance Checker', () => {
+  it('accepts PDF and Word (.doc, .docx) uploads and rejects unsafe file types', () => {
+    expect(validateHrDocumentUpload('HDLD-QTS-001.pdf', 'application/pdf').valid).toBe(true);
+    expect(
+      validateHrDocumentUpload(
+        'Quyet-dinh-tang-luong.docx',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      ).valid,
+    ).toBe(true);
+    expect(validateHrDocumentUpload('Phu-luc.doc', 'application/msword').valid).toBe(true);
+    expect(validateHrDocumentUpload('script.exe', 'application/octet-stream').valid).toBe(false);
+  });
+
+  it('encrypts files with AES-256-GCM per Enterprise and prevents cross-Enterprise decryption', () => {
+    const plain = Buffer.from('Hợp đồng lao động bảo mật - QTS-001', 'utf8');
+    const encrypted = encryptDocumentBuffer(plain, 'ent-qts', 'master-test-key');
+
+    expect(encrypted.ciphertextBase64).not.toContain('QTS-001');
+    const decrypted = decryptDocumentBuffer(encrypted, 'ent-qts', 'master-test-key');
+    expect(decrypted.toString('utf8')).toBe('Hợp đồng lao động bảo mật - QTS-001');
+
+    expect(() => decryptDocumentBuffer(encrypted, 'ent-other', 'master-test-key')).toThrow();
+  });
+
+  it('blocks normal employees and line managers from exporting/copying raw documents', () => {
+    expect(canDownloadRawDocument('TENANT_ADMIN')).toBe(true);
+    expect(canDownloadRawDocument('ENTITY_HR_ADMIN')).toBe(true);
+    expect(canDownloadRawDocument('EMPLOYEE')).toBe(false);
+    expect(canDownloadRawDocument('LINE_MANAGER')).toBe(false);
+    expect(canDownloadRawDocument('PAYROLL_ADMIN')).toBe(false);
+  });
+
+  it('automatically flags missing required HR files per employee status', () => {
+    const incompleteActive = auditEmployeeDocuments({
+      employeeStatus: 'ACTIVE',
+      uploadedCategories: ['CONTRACT'],
+    });
+    expect(incompleteActive.isCompliant).toBe(false);
+    expect(incompleteActive.missingCategories).toContain('ID_CARD');
+
+    const incompleteOffboarded = auditEmployeeDocuments({
+      employeeStatus: 'TERMINATED',
+      uploadedCategories: ['CONTRACT', 'ID_CARD'],
+    });
+    expect(incompleteOffboarded.isCompliant).toBe(false);
+    expect(incompleteOffboarded.missingCategories).toContain('OFFBOARDING_DOSSIER');
+
+    const compliant = auditEmployeeDocuments({
+      employeeStatus: 'ACTIVE',
+      uploadedCategories: ['CONTRACT', 'ID_CARD', 'SALARY_DECISION'],
+    });
+    expect(compliant.isCompliant).toBe(true);
+    expect(compliant.missingCategories).toEqual([]);
+  });
+});

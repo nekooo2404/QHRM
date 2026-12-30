@@ -1,0 +1,20 @@
+{
+  "name": "qhrm-monorepo",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
+    "db:migrate": "npm --workspace=@qhrm/api run db:migrate",
+    "db:seed": "npm --workspace=@qhrm/api run db:seed",
+    "test": "npm --workspace=@qhrm/api run test",
+    "test:rls": "npm --workspace=@qhrm/api run test:rls",
+    "typecheck": "npm --workspace=@qhrm/shared run typecheck && npm --workspace=@qhrm/api run typecheck && npm --workspace=@qhrm/web run typecheck",
+    "build": "npm --workspace=@qhrm/shared run build && npm --workspace=@qhrm/api run build && npm --workspace=@qhrm/web run build",
+    "dev:api": "npm --workspace=@qhrm/api run dev",
+    "dev:web": "npm --workspace=@qhrm/web run dev"
+  }
+}

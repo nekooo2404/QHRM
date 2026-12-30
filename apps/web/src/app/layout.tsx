@@ -1,0 +1,15 @@
+import type { Metadata } from 'next';
+import './globals.css';
+
+export const metadata: Metadata = {
+  title: 'QHrm — Multi-Tenant Enterprise HRM',
+  description: 'Hệ thống Quản trị Nhân sự Đa Pháp nhân tích hợp Enterprise SSO & Chuẩn Luật Lao động Việt Nam',
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="vi" suppressHydrationWarning>
+      <body>{children}</body>
+    </html>
+  );
+}
