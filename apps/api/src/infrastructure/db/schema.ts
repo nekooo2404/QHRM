@@ -67,6 +67,11 @@ export const employees = pgTable('employees', {
   sourceVersion: integer('source_version').notNull().default(1),
   nationalId: varchar('national_id', { length: 32 }).notNull().default('079290000000'),
   phone: varchar('phone', { length: 32 }).notNull().default('0909000000'),
+  bankName: varchar('bank_name', { length: 64 }).notNull().default('VCB'),
+  bankAccountNumber: varchar('bank_account_number', { length: 64 }).notNull().default(''),
+  bankBranch: varchar('bank_branch', { length: 120 }).notNull().default('CN TP.HCM'),
+  terminatedAt: timestamp('terminated_at', { withTimezone: true }),
+  terminationReason: text('termination_reason'),
   ssoSubject: varchar('sso_subject', { length: 128 }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -134,6 +139,11 @@ export const workShifts = pgTable('work_shifts', {
   breakMinutes: integer('break_minutes').notNull().default(60),
   graceMinutes: integer('grace_minutes').notNull().default(15),
   standardHours: numeric('standard_hours', { precision: 4, scale: 2 }).notNull().default('8.00'),
+  isNightShift: boolean('is_night_shift').notNull().default(false),
+  isRotating: boolean('is_rotating').notNull().default(false),
+  nightStartTime: varchar('night_start_time', { length: 8 }).notNull().default('22:00'),
+  nightEndTime: varchar('night_end_time', { length: 8 }).notNull().default('06:00'),
+  nightPremiumRate: numeric('night_premium_rate', { precision: 4, scale: 2 }).notNull().default('0.30'),
 });
 
 export const attendanceRecords = pgTable('attendance_records', {
@@ -244,6 +254,9 @@ export const payrollRuns = pgTable('payroll_runs', {
   standardWorkDays: integer('standard_work_days').notNull().default(22),
   policyId: uuid('policy_id').notNull().references(() => statutoryPolicies.id),
   policyEffectiveFrom: date('policy_effective_from').notNull(),
+  calculationMode: varchar('calculation_mode', { length: 24 }).notNull().default('GROSS_TO_NET'),
+  runType: varchar('run_type', { length: 32 }).notNull().default('MONTHLY'),
+  notes: text('notes'),
   status: varchar('status', { length: 24 }).notNull().default('DRAFT'),
   totalGrossVnd: bigint('total_gross_vnd', { mode: 'number' }).notNull().default(0),
   totalNetVnd: bigint('total_net_vnd', { mode: 'number' }).notNull().default(0),
@@ -311,12 +324,38 @@ export const emailDispatchLogs = pgTable('email_dispatch_logs', {
   enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
   employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
   emailType: varchar('email_type', { length: 32 }).notNull(),
+  idempotencyKey: varchar('idempotency_key', { length: 180 }),
+  status: varchar('status', { length: 24 }).notNull().default('QUEUED'),
+  attempts: integer('attempts').notNull().default(0),
+  provider: varchar('provider', { length: 32 }).notNull().default('smtp'),
+  providerMessageId: varchar('provider_message_id', { length: 180 }),
+  lastError: text('last_error'),
   recipientEmail: varchar('recipient_email', { length: 180 }).notNull(),
   subject: text('subject').notNull(),
   bodyText: text('body_text').notNull(),
   attachmentFileName: varchar('attachment_file_name', { length: 255 }),
   passwordHint: text('password_hint'),
   sentAt: timestamp('sent_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const ssoInboundIdempotency = pgTable('sso_inbound_idempotency', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  idempotencyKey: varchar('idempotency_key', { length: 180 }).notNull(),
+  operationId: varchar('operation_id', { length: 128 }).notNull(),
+  outcome: varchar('outcome', { length: 32 }).notNull(),
+  processedAt: timestamp('processed_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const vnPublicHolidays = pgTable('vn_public_holidays', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  holidayDate: date('holiday_date').notNull(),
+  name: varchar('name', { length: 160 }).notNull(),
+  holidayType: varchar('holiday_type', { length: 24 }).notNull().default('SOLAR'),
+  isPaid: boolean('is_paid').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const auditLogs = pgTable('audit_logs', {

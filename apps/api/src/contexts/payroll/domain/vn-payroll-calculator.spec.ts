@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_VN_2025_POLICY,
+  NetToGrossStrategy,
+  calculateAnnualPitSettlement,
   calculateGrossToNetPayslip,
+  calculateThirteenthMonthBonus,
+  convertNetAssessableToTaxableIncome,
   transitionPayrollRunStatus,
 } from './vn-payroll-calculator';
 
@@ -77,5 +81,75 @@ describe('Vietnam Payroll Engine — Gross-to-Net & Immutable Payroll Run', () =
     expect(transitionPayrollRunStatus('DRAFT', 'LOCKED').allowed).toBe(false);
     expect(transitionPayrollRunStatus('LOCKED', 'DRAFT').allowed).toBe(false);
     expect(transitionPayrollRunStatus('LOCKED', 'CALCULATED').allowed).toBe(false);
+  });
+
+  it('converts Net-to-Gross per Thông tư 111/2013/TT-BTC accurately across brackets and BHXH cap', () => {
+    // Hand-verified TT111 Table 02/PL-TNCN:
+    // Converted income = 4,750,000 -> taxable = 5,000,000 (bracket 1: 5%)
+    expect(convertNetAssessableToTaxableIncome(4_750_000, DEFAULT_VN_2025_POLICY.taxBrackets)).toBe(5_000_000);
+    // Converted income = 9,250,000 -> taxable = 10,000,000 (bracket 2: 10%)
+    expect(convertNetAssessableToTaxableIncome(9_250_000, DEFAULT_VN_2025_POLICY.taxBrackets)).toBe(10_000_000);
+    // Converted income = 16,050,000 -> taxable = 18,000,000 (bracket 3: 15%)
+    expect(convertNetAssessableToTaxableIncome(16_050_000, DEFAULT_VN_2025_POLICY.taxBrackets)).toBe(18_000_000);
+
+    // Full Net-to-Gross round-trip: Target Net = 30,000,000 VND (0 dependents)
+    const strategy = new NetToGrossStrategy();
+    const res = strategy.calculate(
+      {
+        baseSalaryVnd: 30_000_000,
+        insuranceSalaryVnd: 30_000_000,
+        taxableAllowanceVnd: 0,
+        nonTaxableAllowanceVnd: 0,
+        standardWorkDays: 22,
+        workedDays: 22,
+        paidLeaveDays: 0,
+        otWeekdayHours: 0,
+        otWeekendHours: 0,
+        otHolidayHours: 0,
+        otNightHours: 0,
+        dependentsCount: 0,
+      },
+      DEFAULT_VN_2025_POLICY,
+    );
+    expect(Math.abs(res.netPayVnd - 30_000_000)).toBeLessThanOrEqual(2);
+    expect(res.grossIncomeVnd).toBeGreaterThan(36_000_000);
+    expect(res.pitVnd).toBeGreaterThan(2_000_000);
+  });
+
+  it('computes pro-rated 13th-month salary bonus (exempt from BHXH, subject to PIT)', () => {
+    // 6 months worked out of 12 on 24,000,000 base -> 12,000,000 bonus gross;
+    // standalone with 0 dependents: 12,000,000 - 11,000,000 = 1,000,000 taxable -> 5% PIT = 50,000 -> Net = 11,950,000
+    const res = calculateThirteenthMonthBonus(
+      {
+        baseSalaryVnd: 24_000_000,
+        monthsWorkedInYear: 6,
+        dependentsCount: 0,
+      },
+      DEFAULT_VN_2025_POLICY,
+    );
+    expect(res.bonusGrossVnd).toBe(12_000_000);
+    expect(res.taxableBonusVnd).toBe(1_000_000);
+    expect(res.pitVnd).toBe(50_000);
+    expect(res.bonusNetVnd).toBe(11_950_000);
+  });
+
+  it('computes Vietnam Annual PIT Settlement (05/QTT-TNCN) detecting refunds and additional payable tax', () => {
+    // Annual assessable = 300,000,000; Insurance = 25,200,000; Personal 12m = 132,000,000; 1 dependent 12m = 52,800,000
+    // Annual taxable = 300M - 25.2M - 132M - 52.8M = 90,000,000
+    // Annual PIT: first 60M @ 5% = 3,000,000 + next 30M @ 10% = 3,000,000 -> Total annual PIT due = 6,000,000
+    // If withheld = 7,500,000 -> Refundable 1,500,000 (-1,500,000)
+    const settlement = calculateAnnualPitSettlement(
+      {
+        totalAnnualAssessableIncomeVnd: 300_000_000,
+        totalAnnualInsuranceVnd: 25_200_000,
+        dependentMonths: 12,
+        totalPitWithheldVnd: 7_500_000,
+      },
+      DEFAULT_VN_2025_POLICY,
+    );
+    expect(settlement.annualTaxableIncomeVnd).toBe(90_000_000);
+    expect(settlement.annualPitDueVnd).toBe(6_000_000);
+    expect(settlement.settlementDeltaVnd).toBe(-1_500_000);
+    expect(settlement.settlementStatus).toBe('REFUNDABLE');
   });
 });

@@ -26,6 +26,8 @@ export interface EncryptedDocumentPayload {
   byteLength: number;
 }
 
+export const MAX_HR_DOCUMENT_BYTES = 10 * 1024 * 1024; // 10 MB hard upload ceiling
+
 export function validateHrDocumentUpload(
   fileName: string,
   mimeType: string,
@@ -41,6 +43,51 @@ export function validateHrDocumentUpload(
     };
   }
   return { valid: true, extension: ext };
+}
+
+/**
+ * Verifies upload size ceiling and binary magic header bytes to prevent polyglot/spoofed uploads:
+ * - .pdf  -> "%PDF-"
+ * - .docx -> "PK\x03\x04" (OOXML ZIP container)
+ * - .doc  -> "\xD0\xCF\x11\xE0" (OLE2 Compound File Binary)
+ */
+export function validateDocumentBinary(
+  buffer: Buffer,
+  extension: string,
+): { valid: true } | { valid: false; reason: string } {
+  if (buffer.length === 0) {
+    return { valid: false, reason: 'Tệp tải lên rỗng (0 bytes).' };
+  }
+  if (buffer.length > MAX_HR_DOCUMENT_BYTES) {
+    return { valid: false, reason: 'Dung lượng tệp vượt quá giới hạn 10 MB.' };
+  }
+  const ext = extension.toLowerCase();
+  if (ext === '.pdf') {
+    if (buffer.length < 5 || buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      return { valid: false, reason: 'Nội dung tệp không khớp chữ ký nhị phân chuẩn PDF (%PDF-).' };
+    }
+  } else if (ext === '.docx') {
+    if (
+      buffer.length < 4 ||
+      buffer[0] !== 0x50 ||
+      buffer[1] !== 0x4b ||
+      buffer[2] !== 0x03 ||
+      buffer[3] !== 0x04
+    ) {
+      return { valid: false, reason: 'Nội dung tệp không khớp chuẩn Word OpenXML (.docx).' };
+    }
+  } else if (ext === '.doc') {
+    if (
+      buffer.length < 4 ||
+      buffer[0] !== 0xd0 ||
+      buffer[1] !== 0xcf ||
+      buffer[2] !== 0x11 ||
+      buffer[3] !== 0xe0
+    ) {
+      return { valid: false, reason: 'Nội dung tệp không khớp chuẩn Word nhị phân (.doc).' };
+    }
+  }
+  return { valid: true };
 }
 
 export function encryptWithKey(plainBuffer: Buffer, key32Bytes: Buffer): EncryptedBinaryEnvelope {

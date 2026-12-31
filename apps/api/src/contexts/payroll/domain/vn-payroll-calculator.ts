@@ -100,6 +100,39 @@ export function calculateProgressiveVietnamPit(
   return Math.round(tax);
 }
 
+/**
+ * Thông tư 111/2013/TT-BTC (Phụ lục 02/PL-TNCN):
+ * Converts "Thu nhập làm căn cứ quy đổi" (net-of-tax income after personal/dependent deductions)
+ * into monthly taxable income ("Thu nhập tính thuế") using exact inverse piecewise linear brackets.
+ */
+export function convertNetAssessableToTaxableIncome(
+  convertedIncomeVnd: number,
+  brackets: TaxBracket[],
+): number {
+  if (convertedIncomeVnd <= 0) return 0;
+
+  let prevGrossUpper = 0;
+  let prevNetUpper = 0;
+
+  for (const bracket of brackets) {
+    const rate = bracket.rate;
+    if (bracket.upToVnd === null) {
+      return Math.round(prevGrossUpper + (convertedIncomeVnd - prevNetUpper) / (1 - rate));
+    }
+    const grossSlice = bracket.upToVnd - prevGrossUpper;
+    const netSlice = grossSlice * (1 - rate);
+    const nextNetUpper = prevNetUpper + netSlice;
+
+    if (convertedIncomeVnd <= nextNetUpper) {
+      return Math.round(prevGrossUpper + (convertedIncomeVnd - prevNetUpper) / (1 - rate));
+    }
+    prevGrossUpper = bracket.upToVnd;
+    prevNetUpper = nextNetUpper;
+  }
+
+  return Math.round(convertedIncomeVnd);
+}
+
 export function calculateGrossToNetPayslip(
   input: PayslipCalculationInput,
   policy: StatutoryPolicyConfig,
@@ -172,6 +205,201 @@ export class GrossToNetStrategy implements PayrollCalculationStrategy {
   calculate(input: PayslipCalculationInput, policy: StatutoryPolicyConfig): PayslipCalculationResult {
     return calculateGrossToNetPayslip(input, policy);
   }
+}
+
+/**
+ * Net -> Gross Strategy compliant with Thông tư 111/2013/TT-BTC.
+ * Treats `input.baseSalaryVnd` as the target desired Net base salary (at full standard work days),
+ * converts net income using the 7-bracket Thông tư 111 inverse table + solves exact VN statutory
+ * insurance caps (46.8M BHXH/BHYT & 20x regional min wage BHTN) so forward Gross->Net equals target Net.
+ */
+export function calculateNetToGrossPayslip(
+  input: PayslipCalculationInput,
+  policy: StatutoryPolicyConfig,
+): PayslipCalculationResult {
+  const effectivePaidDays = Math.min(input.standardWorkDays, input.workedDays + input.paidLeaveDays);
+  const proratedTargetNet = Math.round(
+    (input.baseSalaryVnd * effectivePaidDays) / Math.max(1, input.standardWorkDays),
+  );
+  const targetNetPayVnd =
+    proratedTargetNet + input.taxableAllowanceVnd + input.nonTaxableAllowanceVnd;
+
+  // Compute initial TT111 analytical estimate for pre-insurance Gross
+  const familyDeductions =
+    policy.personalDeductionVnd + input.dependentsCount * policy.dependentDeductionVnd;
+  const convertedIncome = Math.max(0, targetNetPayVnd - input.nonTaxableAllowanceVnd - familyDeductions);
+  const estimatedTaxable = convertNetAssessableToTaxableIncome(convertedIncome, policy.taxBrackets);
+  const estimatedPit = calculateProgressiveVietnamPit(estimatedTaxable, policy.taxBrackets);
+  const preInsGross = targetNetPayVnd + estimatedPit;
+
+  // Binary search around analytical gross to account for capped BHXH/BHYT/BHTN & OT interaction
+  const evalAtGrossBase = (candidateBaseGross: number): PayslipCalculationResult => {
+    const insSalary =
+      input.insuranceSalaryVnd > 0 && input.insuranceSalaryVnd !== input.baseSalaryVnd
+        ? input.insuranceSalaryVnd
+        : candidateBaseGross;
+    return calculateGrossToNetPayslip(
+      {
+        ...input,
+        baseSalaryVnd: candidateBaseGross,
+        insuranceSalaryVnd: insSalary,
+      },
+      policy,
+    );
+  };
+
+  let low = Math.max(0, Math.floor(input.baseSalaryVnd));
+  let high = Math.max(low + 1_000_000, Math.ceil(preInsGross * 1.8) + 20_000_000);
+  while (evalAtGrossBase(high).netPayVnd < targetNetPayVnd && high < 10_000_000_000) {
+    high *= 2;
+  }
+
+  let best = evalAtGrossBase(low);
+  let bestDiff = Math.abs(best.netPayVnd - targetNetPayVnd);
+
+  for (let i = 0; i < 42 && low <= high; i++) {
+    const mid = Math.floor((low + high) / 2);
+    const res = evalAtGrossBase(mid);
+    const diff = res.netPayVnd - targetNetPayVnd;
+    if (Math.abs(diff) < bestDiff) {
+      best = res;
+      bestDiff = Math.abs(diff);
+    }
+    if (diff === 0) {
+      best = res;
+      break;
+    }
+    if (diff < 0) {
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+
+  return best;
+}
+
+export class NetToGrossStrategy implements PayrollCalculationStrategy {
+  calculate(input: PayslipCalculationInput, policy: StatutoryPolicyConfig): PayslipCalculationResult {
+    return calculateNetToGrossPayslip(input, policy);
+  }
+}
+
+export interface ThirteenthMonthInput {
+  baseSalaryVnd: number;
+  monthsWorkedInYear: number; // 0..12 (fractional allowed, e.g. 9.5)
+  dependentsCount: number;
+  otherMonthlyTaxableIncomeVnd?: number; // if paid alongside December salary
+}
+
+export interface ThirteenthMonthResult {
+  prorationRatio: number;
+  bonusGrossVnd: number;
+  taxableBonusVnd: number;
+  pitVnd: number;
+  bonusNetVnd: number;
+}
+
+/**
+ * Vietnam 13th-month salary bonus calculation.
+ * Per Vietnam Social Insurance Law, 13th-month bonus is NOT subject to BHXH/BHYT/BHTN,
+ * but IS subject to progressive PIT (standalone or stacked with December taxable income).
+ */
+export function calculateThirteenthMonthBonus(
+  input: ThirteenthMonthInput,
+  policy: StatutoryPolicyConfig,
+): ThirteenthMonthResult {
+  const clampedMonths = Math.max(0, Math.min(12, input.monthsWorkedInYear));
+  const prorationRatio = Math.round((clampedMonths / 12) * 10_000) / 10_000;
+  const bonusGrossVnd = Math.round((input.baseSalaryVnd * clampedMonths) / 12);
+
+  if (typeof input.otherMonthlyTaxableIncomeVnd === 'number') {
+    const basePit = calculateProgressiveVietnamPit(input.otherMonthlyTaxableIncomeVnd, policy.taxBrackets);
+    const combinedPit = calculateProgressiveVietnamPit(
+      input.otherMonthlyTaxableIncomeVnd + bonusGrossVnd,
+      policy.taxBrackets,
+    );
+    const pitVnd = Math.max(0, combinedPit - basePit);
+    return {
+      prorationRatio,
+      bonusGrossVnd,
+      taxableBonusVnd: bonusGrossVnd,
+      pitVnd,
+      bonusNetVnd: bonusGrossVnd - pitVnd,
+    };
+  }
+
+  const familyDeductions =
+    policy.personalDeductionVnd + input.dependentsCount * policy.dependentDeductionVnd;
+  const taxableBonusVnd = Math.max(0, bonusGrossVnd - familyDeductions);
+  const pitVnd = calculateProgressiveVietnamPit(taxableBonusVnd, policy.taxBrackets);
+  return {
+    prorationRatio,
+    bonusGrossVnd,
+    taxableBonusVnd,
+    pitVnd,
+    bonusNetVnd: bonusGrossVnd - pitVnd,
+  };
+}
+
+export interface AnnualPitSettlementInput {
+  totalAnnualAssessableIncomeVnd: number; // Total taxable earnings (12 months + 13th month - non-taxable)
+  totalAnnualInsuranceVnd: number; // Sum of employee BHXH + BHYT + BHTN paid in year
+  monthsWithPersonalDeduction?: number; // Default 12 for resident full-year
+  dependentMonths: number; // e.g., 1 dependent * 12 months = 12
+  totalPitWithheldVnd: number; // Sum of monthly PIT already withheld
+}
+
+export interface AnnualPitSettlementResult {
+  annualPersonalDeductionVnd: number;
+  annualDependentDeductionVnd: number;
+  annualTaxableIncomeVnd: number;
+  annualPitDueVnd: number;
+  totalPitWithheldVnd: number;
+  /** > 0 = employee must pay additional PIT; < 0 = employee is entitled to PIT refund */
+  settlementDeltaVnd: number;
+  settlementStatus: 'PAYABLE' | 'REFUNDABLE' | 'BALANCED';
+}
+
+/**
+ * Quyết toán thuế TNCN năm (Mẫu 05/QTT-TNCN) theo Thông tư 111/2013/TT-BTC.
+ */
+export function calculateAnnualPitSettlement(
+  input: AnnualPitSettlementInput,
+  policy: StatutoryPolicyConfig,
+): AnnualPitSettlementResult {
+  const personalMonths = input.monthsWithPersonalDeduction ?? 12;
+  const annualPersonalDeductionVnd = personalMonths * policy.personalDeductionVnd;
+  const annualDependentDeductionVnd = Math.max(0, input.dependentMonths) * policy.dependentDeductionVnd;
+
+  const annualTaxableIncomeVnd = Math.max(
+    0,
+    Math.round(
+      input.totalAnnualAssessableIncomeVnd -
+        input.totalAnnualInsuranceVnd -
+        annualPersonalDeductionVnd -
+        annualDependentDeductionVnd,
+    ),
+  );
+
+  const annualBrackets: TaxBracket[] = policy.taxBrackets.map((b) => ({
+    upToVnd: b.upToVnd === null ? null : b.upToVnd * 12,
+    rate: b.rate,
+  }));
+
+  const annualPitDueVnd = calculateProgressiveVietnamPit(annualTaxableIncomeVnd, annualBrackets);
+  const settlementDeltaVnd = annualPitDueVnd - Math.round(input.totalPitWithheldVnd);
+
+  return {
+    annualPersonalDeductionVnd,
+    annualDependentDeductionVnd,
+    annualTaxableIncomeVnd,
+    annualPitDueVnd,
+    totalPitWithheldVnd: Math.round(input.totalPitWithheldVnd),
+    settlementDeltaVnd,
+    settlementStatus:
+      settlementDeltaVnd > 0 ? 'PAYABLE' : settlementDeltaVnd < 0 ? 'REFUNDABLE' : 'BALANCED',
+  };
 }
 
 const VALID_TRANSITIONS: Record<PayrollRunStatus, PayrollRunStatus[]> = {

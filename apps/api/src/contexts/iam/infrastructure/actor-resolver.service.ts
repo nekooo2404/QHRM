@@ -31,50 +31,12 @@ interface IdentityLookupRow {
 export class ActorResolverService {
   constructor(@Inject(DatabaseService) private readonly dbService: DatabaseService) {}
 
-  private extractVerifiedEmail(headers: Record<string, string | string[] | undefined>): string {
-    const ssoMode = process.env.SSO_MODE ?? 'local';
-
-    if (ssoMode === 'live') {
-      const authHeader = String(headers['authorization'] ?? '');
-      if (!authHeader.startsWith('Bearer ')) {
-        throw new UnauthorizedException('SSO_MODE=live yêu cầu Bearer JWT hợp lệ từ Enterprise SSO.');
-      }
-      const token = authHeader.slice(7).trim();
-      const parts = token.split('.');
-      if (parts.length !== 3) {
-        throw new UnauthorizedException('Định dạng Bearer JWT không hợp lệ.');
-      }
-      try {
-        const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
-          email?: string;
-          preferred_username?: string;
-          exp?: number;
-        };
-        if (payload.exp && payload.exp * 1000 < Date.now()) {
-          throw new UnauthorizedException('Phiên đăng nhập SSO đã hết hạn.');
-        }
-        const email = payload.email ?? payload.preferred_username;
-        if (!email) {
-          throw new UnauthorizedException('JWT thiếu claim email.');
-        }
-        return email.toLowerCase();
-      } catch (err) {
-        if (err instanceof UnauthorizedException) throw err;
-        throw new UnauthorizedException('Không thể giải mã JWT từ SSO.');
-      }
-    }
-
-    // SSO_MODE=local (dev/test standalone)
-    return String(headers['x-actor-email'] ?? 'owner@qtsgroup.vn').trim().toLowerCase();
-  }
-
-  async resolveActor(
-    headers: Record<string, string | string[] | undefined>,
-  ): Promise<RequestContextActor> {
-    const email = this.extractVerifiedEmail(headers);
-    const requestedEntityId = headers['x-legal-entity-id']
-      ? String(headers['x-legal-entity-id'])
-      : undefined;
+  async resolveActorFromVerifiedIdentity(params: {
+    email: string;
+    expectedTenantSlug?: string;
+    requestedEntityId?: string;
+  }): Promise<RequestContextActor> {
+    const email = params.email.trim().toLowerCase();
 
     const identity = await this.dbService.withPlatformRead(async (_db, client) => {
       const res = await client.query<IdentityLookupRow>(
@@ -82,7 +44,7 @@ export class ActorResolverService {
         [email],
       );
       if (res.rows.length > 0) return res.rows[0];
-      if ((process.env.SSO_MODE ?? 'local') === 'local') {
+      if (process.env.NODE_ENV !== 'production' && (process.env.SSO_MODE ?? 'local') === 'local') {
         const fallback = await client.query<IdentityLookupRow>(
           `SELECT * FROM resolve_actor_identity($1)`,
           ['owner@qtsgroup.vn'],
@@ -96,7 +58,15 @@ export class ActorResolverService {
       throw new UnauthorizedException(`Không tìm thấy hồ sơ nhân sự tương ứng với email ${email}.`);
     }
 
-    // Resolve allowed LegalEntities inside RLS-scoped transaction for this Enterprise
+    if (
+      params.expectedTenantSlug &&
+      identity.enterprise_slug.toLowerCase() !== params.expectedTenantSlug.toLowerCase()
+    ) {
+      throw new UnauthorizedException(
+        `Token tenant_slug (${params.expectedTenantSlug}) không khớp Enterprise của nhân sự.`,
+      );
+    }
+
     const enterpriseEntityIds = await this.dbService.withTenantTx(
       identity.enterprise_id,
       async (db) => {
@@ -113,6 +83,7 @@ export class ActorResolverService {
         ? enterpriseEntityIds
         : [identity.legal_entity_id];
 
+    const requestedEntityId = params.requestedEntityId;
     const legalEntityId =
       requestedEntityId === 'ALL'
         ? identity.role === 'TENANT_ADMIN' || identity.role === 'PLATFORM_ADMIN'
@@ -136,6 +107,24 @@ export class ActorResolverService {
       departmentId: identity.department_id,
       employeeId: identity.employee_id,
     };
+  }
+
+  /**
+   * Local dev helper ONLY. Blocked when `NODE_ENV=production` or `SSO_MODE=live`.
+   */
+  async resolveActor(
+    headers: Record<string, string | string[] | undefined>,
+  ): Promise<RequestContextActor> {
+    if (process.env.NODE_ENV === 'production' || (process.env.SSO_MODE ?? 'local') === 'live') {
+      throw new UnauthorizedException(
+        'Header x-actor-email bị vô hiệu hóa ở SSO_MODE=live / production. Phải xác thực qua OidcJwtAuthGuard.',
+      );
+    }
+    const email = String(headers['x-actor-email'] ?? 'owner@qtsgroup.vn').trim().toLowerCase();
+    const requestedEntityId = headers['x-legal-entity-id']
+      ? String(headers['x-legal-entity-id'])
+      : undefined;
+    return this.resolveActorFromVerifiedIdentity({ email, requestedEntityId });
   }
 
   async getEntitlementSnapshot(db: QhrmDb, enterpriseId: string): Promise<EntitlementSnapshot> {

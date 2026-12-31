@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import PDFDocument from 'pdfkit';
 import type { PayslipPasswordRule } from '@qhrm/shared';
 
@@ -13,6 +15,42 @@ export interface EmployeeIdentityForPdf {
   email: string;
   nationalId: string; // CCCD
   phone: string;
+}
+
+export function resolveVietnameseFontPaths(): { regular: string; bold: string } {
+  const candidates: Array<{ regular: string; bold: string }> = [
+    // 1. Bundled BeVietnamPro OFL Unicode fonts (primary)
+    {
+      regular: resolve(__dirname, '../../../../assets/fonts/BeVietnamPro-Regular.ttf'),
+      bold: resolve(__dirname, '../../../../assets/fonts/BeVietnamPro-Bold.ttf'),
+    },
+    {
+      regular: resolve(process.cwd(), 'assets/fonts/BeVietnamPro-Regular.ttf'),
+      bold: resolve(process.cwd(), 'assets/fonts/BeVietnamPro-Bold.ttf'),
+    },
+    {
+      regular: resolve(process.cwd(), 'apps/api/assets/fonts/BeVietnamPro-Regular.ttf'),
+      bold: resolve(process.cwd(), 'apps/api/assets/fonts/BeVietnamPro-Bold.ttf'),
+    },
+    // 2. npm dejavu-fonts-ttf fallback (guaranteed Unicode Vietnamese coverage)
+    {
+      regular: resolve(process.cwd(), 'node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf'),
+      bold: resolve(process.cwd(), 'node_modules/dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf'),
+    },
+    {
+      regular: resolve(process.cwd(), '../../node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf'),
+      bold: resolve(process.cwd(), '../../node_modules/dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf'),
+    },
+  ];
+
+  for (const c of candidates) {
+    if (existsSync(c.regular) && existsSync(c.bold)) {
+      return c;
+    }
+  }
+  throw new Error(
+    'Không tìm thấy font Unicode tiếng Việt (.ttf) cho PDF phiếu lương (BeVietnamPro / DejaVuSans).',
+  );
 }
 
 export function resolvePayslipPdfPassword(
@@ -91,19 +129,30 @@ export interface PayslipPdfInput {
   legalEntityName: string;
   periodLabel: string;
   workedDays: number;
+  paidLeaveDays?: number;
+  baseSalaryVnd?: number;
+  overtimePayVnd?: number;
+  taxableAllowanceVnd?: number;
+  nonTaxableAllowanceVnd?: number;
   grossIncomeVnd: number;
+  employeeBhxhVnd?: number;
+  employeeBhytVnd?: number;
+  employeeBhtnVnd?: number;
   employeeInsuranceVnd: number;
+  taxableIncomeVnd?: number;
   pitVnd: number;
   netPayVnd: number;
   userPassword: string;
 }
 
-function fmt(n: number): string {
-  return `${Math.round(n).toLocaleString('en-US')} VND`;
+function fmtVnd(n: number): string {
+  return `${Math.round(n).toLocaleString('vi-VN')} ₫`;
 }
 
 export function generatePasswordProtectedPayslipPdf(input: PayslipPdfInput): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
+  const fonts = resolveVietnameseFontPaths();
+
+  return new Promise((resolvePromise, rejectPromise) => {
     const doc = new PDFDocument({
       size: 'A4',
       margin: 48,
@@ -118,29 +167,121 @@ export function generatePasswordProtectedPayslipPdf(input: PayslipPdfInput): Pro
         contentAccessibility: true,
         documentAssembly: false,
       },
+      info: {
+        Title: `Phiếu lương ${input.employeeCode} — ${input.periodLabel}`,
+        Author: input.legalEntityName,
+        Subject: 'Phiếu lương bảo mật QHrm Enterprise',
+      },
     });
+
+    doc.registerFont('VN-Regular', fonts.regular);
+    doc.registerFont('VN-Bold', fonts.bold);
 
     const chunks: Buffer[] = [];
     doc.on('data', (chunk: Buffer) => chunks.push(chunk));
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-    doc.on('error', reject);
+    doc.on('end', () => resolvePromise(Buffer.concat(chunks)));
+    doc.on('error', rejectPromise);
 
-    doc.fontSize(18).text('QHRM — CONFIDENTIAL PAYSLIP', { align: 'left' });
-    doc.moveDown(0.3);
-    doc.fontSize(11).fillColor('#475569').text(`${input.legalEntityName}  |  Period: ${input.periodLabel}`);
+    // Header bar
+    doc.font('VN-Bold').fontSize(17).fillColor('#0066cc').text('QHRM — PHIẾU LƯƠNG BẢO MẬT', { align: 'left' });
+    doc.moveDown(0.25);
+    doc
+      .font('VN-Regular')
+      .fontSize(10.5)
+      .fillColor('#475569')
+      .text(`${input.legalEntityName}  |  Kỳ lương: ${input.periodLabel}`);
+    doc.moveDown(0.8);
+
+    // Divider
+    doc.moveTo(48, doc.y).lineTo(547, doc.y).strokeColor('#cbd5e1').lineWidth(0.75).stroke();
+    doc.moveDown(0.8);
+
+    // Employee info
+    doc.font('VN-Bold').fontSize(11.5).fillColor('#0f172a').text(`Họ và tên: ${input.employeeName} (${input.employeeCode})`);
+    doc
+      .font('VN-Regular')
+      .fontSize(10.5)
+      .fillColor('#334155')
+      .text(
+        `Ngày công thực tế: ${input.workedDays} ngày` +
+          (typeof input.paidLeaveDays === 'number' ? `  ·  Nghỉ phép hưởng lương: ${input.paidLeaveDays} ngày` : ''),
+      );
     doc.moveDown(1);
 
-    doc.fillColor('#0f172a').fontSize(12).text(`Employee: ${input.employeeName} (${input.employeeCode})`);
-    doc.text(`Worked Days: ${input.workedDays}`);
-    doc.moveDown(1);
+    const writeRow = (label: string, value: string, options?: { bold?: boolean; color?: string }) => {
+      const y = doc.y;
+      doc
+        .font(options?.bold ? 'VN-Bold' : 'VN-Regular')
+        .fontSize(options?.bold ? 11.5 : 10.5)
+        .fillColor(options?.color ?? '#0f172a')
+        .text(label, 48, y, { width: 320 });
+      doc
+        .font(options?.bold ? 'VN-Bold' : 'VN-Regular')
+        .fontSize(options?.bold ? 11.5 : 10.5)
+        .fillColor(options?.color ?? '#0f172a')
+        .text(value, 370, y, { width: 177, align: 'right' });
+      doc.moveDown(0.45);
+    };
 
-    doc.fontSize(11).text(`Gross Earnings:            ${fmt(input.grossIncomeVnd)}`);
-    doc.text(`Mandatory Insurance:      -${fmt(input.employeeInsuranceVnd)}`);
-    doc.text(`Personal Income Tax:      -${fmt(input.pitVnd)}`);
+    doc.font('VN-Bold').fontSize(11).fillColor('#0066cc').text('1. CHI TIẾT THU NHẬP (GROSS)');
+    doc.moveDown(0.4);
+    if (typeof input.baseSalaryVnd === 'number') {
+      writeRow('Lương cơ bản hợp đồng', fmtVnd(input.baseSalaryVnd));
+    }
+    if (typeof input.overtimePayVnd === 'number' && input.overtimePayVnd > 0) {
+      writeRow('Lương tăng ca (OT)', fmtVnd(input.overtimePayVnd));
+    }
+    if (typeof input.taxableAllowanceVnd === 'number') {
+      writeRow('Phụ cấp chịu thuế', fmtVnd(input.taxableAllowanceVnd));
+    }
+    if (typeof input.nonTaxableAllowanceVnd === 'number') {
+      writeRow('Phụ cấp miễn thuế (Ăn trưa / Đi lại)', fmtVnd(input.nonTaxableAllowanceVnd));
+    }
+    writeRow('Tổng thu nhập (Gross)', fmtVnd(input.grossIncomeVnd), { bold: true });
     doc.moveDown(0.6);
-    doc.fontSize(14).text(`NET PAY:                   ${fmt(input.netPayVnd)}`);
-    doc.moveDown(1.5);
-    doc.fontSize(9).fillColor('#64748b').text('This PDF is encrypted and copy-protected by QHrm Payroll Engine.');
+
+    doc.font('VN-Bold').fontSize(11).fillColor('#0066cc').text('2. KHẤU TRỪ BẢO HIỂM & THUẾ TNCN (CHUẨN VN)');
+    doc.moveDown(0.4);
+    if (typeof input.employeeBhxhVnd === 'number') {
+      writeRow('BHXH người lao động (8%)', `-${fmtVnd(input.employeeBhxhVnd)}`, { color: '#be123c' });
+      writeRow('BHYT người lao động (1,5%)', `-${fmtVnd(input.employeeBhytVnd ?? 0)}`, { color: '#be123c' });
+      writeRow('BHTN người lao động (1%)', `-${fmtVnd(input.employeeBhtnVnd ?? 0)}`, { color: '#be123c' });
+    } else {
+      writeRow('Tổng Bảo hiểm bắt buộc (BHXH/BHYT/BHTN)', `-${fmtVnd(input.employeeInsuranceVnd)}`, {
+        color: '#be123c',
+      });
+    }
+    if (typeof input.taxableIncomeVnd === 'number') {
+      writeRow('Thu nhập tính thuế TNCN', fmtVnd(input.taxableIncomeVnd));
+    }
+    writeRow('Thuế TNCN lũy tiến 7 bậc', `-${fmtVnd(input.pitVnd)}`, { color: '#be123c' });
+    doc.moveDown(0.6);
+
+    // Highlight Net Pay box
+    const boxY = doc.y;
+    doc.roundedRect(48, boxY, 499, 44, 6).fillColor('#eff6ff').fill();
+    doc
+      .font('VN-Bold')
+      .fontSize(13)
+      .fillColor('#0066cc')
+      .text('THỰC LĨNH (NET PAY)', 62, boxY + 13, { width: 250 });
+    doc
+      .font('VN-Bold')
+      .fontSize(14)
+      .fillColor('#0066cc')
+      .text(fmtVnd(input.netPayVnd), 312, boxY + 12, { width: 221, align: 'right' });
+
+    doc.y = boxY + 62;
+    doc
+      .font('VN-Regular')
+      .fontSize(8.5)
+      .fillColor('#64748b')
+      .text(
+        'Tệp PDF này được mã hóa mật khẩu, nhúng font Unicode tiếng Việt (BeVietnamPro) và khóa quyền sao chép/chỉnh sửa bởi hệ thống QHrm Enterprise.',
+        48,
+        doc.y,
+        { width: 499 },
+      );
 
     doc.end();
   });

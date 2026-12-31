@@ -1,0 +1,1081 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+} from '@nestjs/common';
+import { and, desc, eq, lte } from 'drizzle-orm';
+import type {
+  BankUncTemplate,
+  PayrollCalculationMode,
+  PayrollRunStatus,
+  PayrollRunType,
+  PayslipPasswordRule,
+  RequestContextActor,
+} from '@qhrm/shared';
+import { DatabaseService } from '../../../infrastructure/db/database.service';
+import { EmailQueueService } from '../../../infrastructure/email/email-queue.service';
+import {
+  attendanceConfirmations,
+  attendanceRecords,
+  departments,
+  emailDispatchLogs,
+  employees,
+  employmentContracts,
+  legalEntities,
+  payrollRuns,
+  payslipPasswordPolicies,
+  payslips,
+  statutoryPolicies,
+} from '../../../infrastructure/db/schema';
+import { ActorResolverService } from '../../iam/infrastructure/actor-resolver.service';
+import { authorizeAction } from '../../iam/domain/rbac-policy';
+import { evaluateEntitlementCeiling } from '../../iam/domain/entitlement-guard';
+import {
+  DEFAULT_VN_2025_POLICY,
+  GrossToNetStrategy,
+  NetToGrossStrategy,
+  calculateAnnualPitSettlement,
+  calculateThirteenthMonthBonus,
+  transitionPayrollRunStatus,
+  type StatutoryPolicyConfig,
+  type TaxBracket,
+} from '../domain/vn-payroll-calculator';
+import {
+  buildPayslipEmailBrief,
+  generatePasswordProtectedPayslipPdf,
+  resolvePayslipPdfPassword,
+  type PayslipPasswordPolicy,
+} from '../domain/payslip-pdf-security';
+import {
+  VietnamExcelReportsService,
+  type PayslipExportRow,
+} from '../infrastructure/vietnam-excel-reports.service';
+
+function mapPolicyRow(row: typeof statutoryPolicies.$inferSelect | undefined): StatutoryPolicyConfig {
+  if (!row) return DEFAULT_VN_2025_POLICY;
+  return {
+    effectiveFrom: row.effectiveFrom,
+    baseSalaryCapVnd: row.baseSalaryCapVnd,
+    regionalMinWageVnd: row.regionalMinWageVnd,
+    personalDeductionVnd: row.personalDeductionVnd,
+    dependentDeductionVnd: row.dependentDeductionVnd,
+    employeeBhxhRate: Number(row.employeeBhxhRate),
+    employeeBhytRate: Number(row.employeeBhytRate),
+    employeeBhtnRate: Number(row.employeeBhtnRate),
+    employerBhxhRate: Number(row.employerBhxhRate),
+    employerBhytRate: Number(row.employerBhytRate),
+    employerBhtnRate: Number(row.employerBhtnRate),
+    employerKpcdRate: Number(row.employerKpcdRate),
+    taxBrackets: row.taxBracketsJson as TaxBracket[],
+  };
+}
+
+@Injectable()
+export class PayrollUseCases {
+  constructor(
+    @Inject(DatabaseService) private readonly dbService: DatabaseService,
+    @Inject(ActorResolverService) private readonly actorResolver: ActorResolverService,
+    @Inject(EmailQueueService) private readonly emailQueue: EmailQueueService,
+    @Inject(VietnamExcelReportsService) private readonly excelReports: VietnamExcelReportsService,
+  ) {}
+
+  async listRuns(actor: RequestContextActor) {
+    const auth = authorizeAction(actor, 'payroll:read', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: actor.legalEntityId,
+    });
+    if (!auth.allowed) {
+      throw new ForbiddenException(auth.guidedError);
+    }
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const snapshot = await this.actorResolver.getEntitlementSnapshot(db, actor.enterpriseId);
+      const entitlement = evaluateEntitlementCeiling({
+        snapshot,
+        requiredModule: 'PAYROLL',
+        action: 'payroll:read',
+        isMutation: false,
+        actorRole: actor.role,
+        now: new Date(),
+      });
+      if (!entitlement.allowed) {
+        throw new ForbiddenException(entitlement.guidedError);
+      }
+
+      const [allRuns, allEntities, policyRows, pwdRows, emailRows] = await Promise.all([
+        db.select().from(payrollRuns).orderBy(desc(payrollRuns.periodYear), desc(payrollRuns.periodMonth), desc(payrollRuns.createdAt)),
+        db.select().from(legalEntities),
+        db.select().from(statutoryPolicies).orderBy(desc(statutoryPolicies.effectiveFrom)).limit(1),
+        db.select().from(payslipPasswordPolicies).limit(1),
+        db
+          .select()
+          .from(emailDispatchLogs)
+          .where(eq(emailDispatchLogs.emailType, 'PAYSLIP_PDF'))
+          .orderBy(desc(emailDispatchLogs.sentAt))
+          .limit(100),
+      ]);
+
+      const leMap = new Map(allEntities.map((le) => [le.id, le]));
+      const runs = allRuns
+        .filter(
+          (r) =>
+            (!actor.legalEntityId || r.legalEntityId === actor.legalEntityId) &&
+            actor.allowedLegalEntityIds.includes(r.legalEntityId),
+        )
+        .map((r) => {
+          const le = leMap.get(r.legalEntityId);
+          const variancePct =
+            r.previousNetVnd > 0
+              ? Math.round(((r.totalNetVnd - r.previousNetVnd) / r.previousNetVnd) * 1000) / 10
+              : 0;
+          return {
+            ...r,
+            lockedAt: r.lockedAt ? r.lockedAt.toISOString() : null,
+            createdAt: r.createdAt.toISOString(),
+            legalEntityCode: le?.code ?? '',
+            legalEntityName: le?.name ?? '',
+            variancePct,
+          };
+        });
+
+      const pwd = pwdRows[0];
+      const passwordPolicy: PayslipPasswordPolicy = pwd
+        ? {
+            rule: pwd.rule as PayslipPasswordRule,
+            customPrefix: pwd.customPrefix ?? undefined,
+            customHint: pwd.customHint ?? undefined,
+          }
+        : { rule: 'CCCD' };
+
+      return {
+        runs,
+        activePolicy: mapPolicyRow(policyRows[0]),
+        passwordPolicy,
+        payslipEmails: emailRows.map((m) => ({
+          id: m.id,
+          to: m.recipientEmail,
+          subject: m.subject,
+          bodyText: m.bodyText,
+          status: m.status,
+          attempts: m.attempts,
+          provider: m.provider,
+          attachmentFileName: m.attachmentFileName ?? undefined,
+          passwordHint: m.passwordHint ?? undefined,
+          sentAt: m.sentAt.toISOString(),
+        })),
+      };
+    });
+  }
+
+  async updatePasswordPolicy(
+    actor: RequestContextActor,
+    body: { rule: PayslipPasswordRule; customPrefix?: string; customHint?: string },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'policy:manage', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: actor.legalEntityId,
+    });
+    if (!auth.allowed) {
+      throw new ForbiddenException(auth.guidedError);
+    }
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [existing] = await db.select().from(payslipPasswordPolicies).limit(1);
+      if (existing) {
+        await db
+          .update(payslipPasswordPolicies)
+          .set({
+            rule: body.rule,
+            customPrefix: body.customPrefix ?? null,
+            customHint: body.customHint ?? null,
+            updatedAt: new Date(),
+          })
+          .where(eq(payslipPasswordPolicies.id, existing.id));
+      } else {
+        await db.insert(payslipPasswordPolicies).values({
+          enterpriseId: actor.enterpriseId,
+          rule: body.rule,
+          customPrefix: body.customPrefix ?? null,
+          customHint: body.customHint ?? null,
+        });
+      }
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'payroll:update_pdf_password_policy',
+        'payslip_password_policies',
+        existing?.id ?? null,
+        { rule: body.rule },
+        headers,
+      );
+
+      return {
+        rule: body.rule,
+        customPrefix: body.customPrefix,
+        customHint: body.customHint,
+      };
+    });
+  }
+
+  async listRunPayslips(actor: RequestContextActor, runId: string) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [run] = await db.select().from(payrollRuns).where(eq(payrollRuns.id, runId)).limit(1);
+      if (!run) throw new BadRequestException('Không tìm thấy kỳ lương.');
+
+      const auth = authorizeAction(actor, 'payroll:read', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: run.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const [slips, allEmps, allDepts] = await Promise.all([
+        db.select().from(payslips).where(eq(payslips.payrollRunId, run.id)),
+        db.select().from(employees),
+        db.select().from(departments),
+      ]);
+
+      const empMap = new Map(allEmps.map((e) => [e.id, e]));
+      const deptMap = new Map(allDepts.map((d) => [d.id, d]));
+
+      return {
+        run,
+        payslips: slips.map((s) => {
+          const emp = empMap.get(s.employeeId);
+          const dept = emp?.departmentId ? deptMap.get(emp.departmentId) : undefined;
+          return {
+            ...s,
+            workedDays: Number(s.workedDays),
+            paidLeaveDays: Number(s.paidLeaveDays),
+            employeeCode: emp?.employeeCode ?? '',
+            employeeName: emp ? `${emp.lastName} ${emp.firstName}` : '',
+            jobTitle: emp?.jobTitle ?? '',
+            departmentName: dept?.name ?? '',
+            dependentsCount: emp?.dependentsCount ?? 0,
+          };
+        }),
+      };
+    });
+  }
+
+  async getPayslipDetail(actor: RequestContextActor, payslipId: string) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [slip] = await db.select().from(payslips).where(eq(payslips.id, payslipId)).limit(1);
+      if (!slip) throw new BadRequestException('Không tìm thấy phiếu lương.');
+
+      const isSelf = slip.employeeId === actor.employeeId;
+      if (!isSelf) {
+        const auth = authorizeAction(actor, 'payroll:read', {
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: slip.legalEntityId,
+        });
+        if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+      }
+
+      const [[emp], [run], [le], deptRows] = await Promise.all([
+        db.select().from(employees).where(eq(employees.id, slip.employeeId)).limit(1),
+        db.select().from(payrollRuns).where(eq(payrollRuns.id, slip.payrollRunId)).limit(1),
+        db.select().from(legalEntities).where(eq(legalEntities.id, slip.legalEntityId)).limit(1),
+        db.select().from(departments),
+      ]);
+      const dept = emp?.departmentId ? deptRows.find((d) => d.id === emp.departmentId) : undefined;
+
+      return {
+        ...slip,
+        workedDays: Number(slip.workedDays),
+        paidLeaveDays: Number(slip.paidLeaveDays),
+        employeeCode: emp?.employeeCode ?? '',
+        employeeName: emp ? `${emp.lastName} ${emp.firstName}` : '',
+        jobTitle: emp?.jobTitle ?? '',
+        departmentName: dept?.name ?? '',
+        dependentsCount: emp?.dependentsCount ?? 0,
+        periodYear: run?.periodYear ?? 0,
+        periodMonth: run?.periodMonth ?? 0,
+        runStatus: run?.status ?? 'CALCULATED',
+        calculationMode: run?.calculationMode ?? 'GROSS_TO_NET',
+        runType: run?.runType ?? 'MONTHLY',
+        legalEntityName: le?.name ?? '',
+      };
+    });
+  }
+
+  async listMyPayslips(actor: RequestContextActor) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [slips, allRuns, allEntities, [emp]] = await Promise.all([
+        db.select().from(payslips).where(eq(payslips.employeeId, actor.employeeId!)),
+        db.select().from(payrollRuns),
+        db.select().from(legalEntities),
+        db.select().from(employees).where(eq(employees.id, actor.employeeId!)).limit(1),
+      ]);
+
+      const runMap = new Map(allRuns.map((r) => [r.id, r]));
+      const leMap = new Map(allEntities.map((le) => [le.id, le]));
+
+      return slips.map((s) => {
+        const run = runMap.get(s.payrollRunId);
+        const le = leMap.get(s.legalEntityId);
+        return {
+          ...s,
+          workedDays: Number(s.workedDays),
+          paidLeaveDays: Number(s.paidLeaveDays),
+          employeeCode: emp?.employeeCode ?? '',
+          employeeName: emp ? `${emp.lastName} ${emp.firstName}` : '',
+          periodYear: run?.periodYear ?? 0,
+          periodMonth: run?.periodMonth ?? 0,
+          runStatus: run?.status ?? 'CALCULATED',
+          legalEntityName: le?.name ?? '',
+        };
+      });
+    });
+  }
+
+  async calculateRun(
+    actor: RequestContextActor,
+    body: {
+      legalEntityId: string;
+      periodYear: number;
+      periodMonth: number;
+      standardWorkDays?: number;
+      calculationMode?: PayrollCalculationMode;
+      runType?: PayrollRunType;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'payroll:calculate', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: body.legalEntityId,
+    });
+    if (!auth.allowed && actor.role !== 'TENANT_ADMIN') {
+      throw new ForbiddenException(auth.guidedError);
+    }
+
+    const calculationMode: PayrollCalculationMode = body.calculationMode ?? 'GROSS_TO_NET';
+    const runType: PayrollRunType = body.runType ?? 'MONTHLY';
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const snapshot = await this.actorResolver.getEntitlementSnapshot(db, actor.enterpriseId);
+      const entitlement = evaluateEntitlementCeiling({
+        snapshot,
+        requiredModule: 'PAYROLL',
+        action: 'payroll:calculate',
+        isMutation: true,
+        actorRole: actor.role,
+        now: new Date(),
+      });
+      if (!entitlement.allowed) {
+        throw new ForbiddenException(entitlement.guidedError);
+      }
+
+      const [existingRun] = await db
+        .select()
+        .from(payrollRuns)
+        .where(
+          and(
+            eq(payrollRuns.legalEntityId, body.legalEntityId),
+            eq(payrollRuns.periodYear, body.periodYear),
+            eq(payrollRuns.periodMonth, body.periodMonth),
+          ),
+        )
+        .limit(1);
+
+      if (existingRun) {
+        throw new BadRequestException(
+          `Kỳ lương ${body.periodMonth}/${body.periodYear} cho Pháp nhân này đã tồn tại (trạng thái: ${existingRun.status}).`,
+        );
+      }
+
+      // Pin Statutory Policy effective on or before the period end date (ADR-0004)
+      const periodEndIso = new Date(Date.UTC(body.periodYear, body.periodMonth, 0))
+        .toISOString()
+        .slice(0, 10);
+      const policyCandidates = await db
+        .select()
+        .from(statutoryPolicies)
+        .where(lte(statutoryPolicies.effectiveFrom, periodEndIso))
+        .orderBy(desc(statutoryPolicies.effectiveFrom))
+        .limit(1);
+      const policyRow =
+        policyCandidates[0] ??
+        (await db.select().from(statutoryPolicies).orderBy(desc(statutoryPolicies.effectiveFrom)).limit(1))[0];
+      if (!policyRow) {
+        throw new BadRequestException('Enterprise chưa cấu hình Statutory Policy.');
+      }
+
+      const policy = mapPolicyRow(policyRow);
+      const standardWorkDays = body.standardWorkDays ?? 22;
+      const periodStr = `${body.periodYear}-${String(body.periodMonth).padStart(2, '0')}`;
+
+      // Load real attendance confirmations, daily OT totals, and previous LOCKED run
+      const [entityEmployees, allContracts, periodConfirmations, periodAttendance, priorRuns] =
+        await Promise.all([
+          db
+            .select()
+            .from(employees)
+            .where(
+              and(eq(employees.legalEntityId, body.legalEntityId), eq(employees.status, 'ACTIVE')),
+            ),
+          db
+            .select()
+            .from(employmentContracts)
+            .where(
+              and(
+                eq(employmentContracts.legalEntityId, body.legalEntityId),
+                eq(employmentContracts.status, 'ACTIVE'),
+              ),
+            ),
+          db
+            .select()
+            .from(attendanceConfirmations)
+            .where(
+              and(
+                eq(attendanceConfirmations.legalEntityId, body.legalEntityId),
+                eq(attendanceConfirmations.period, periodStr),
+              ),
+            ),
+          db
+            .select()
+            .from(attendanceRecords)
+            .where(eq(attendanceRecords.legalEntityId, body.legalEntityId)),
+          db
+            .select()
+            .from(payrollRuns)
+            .where(and(eq(payrollRuns.legalEntityId, body.legalEntityId), eq(payrollRuns.status, 'LOCKED')))
+            .orderBy(desc(payrollRuns.periodYear), desc(payrollRuns.periodMonth))
+            .limit(1),
+        ]);
+
+      const previousLockedNet = priorRuns[0]?.totalNetVnd ?? 0;
+      const confMap = new Map(periodConfirmations.map((c) => [c.employeeId, c]));
+      const strategy = calculationMode === 'NET_TO_GROSS' ? new NetToGrossStrategy() : new GrossToNetStrategy();
+
+      const [run] = await db
+        .insert(payrollRuns)
+        .values({
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: body.legalEntityId,
+          periodYear: body.periodYear,
+          periodMonth: body.periodMonth,
+          standardWorkDays,
+          policyId: policyRow.id,
+          policyEffectiveFrom: policyRow.effectiveFrom,
+          calculationMode,
+          runType,
+          status: 'CALCULATED',
+          totalGrossVnd: 0,
+          totalNetVnd: 0,
+          totalEmployerCostVnd: 0,
+          previousNetVnd: previousLockedNet,
+        })
+        .returning();
+
+      let totalGross = 0;
+      let totalNet = 0;
+      let totalEmployer = 0;
+
+      for (const emp of entityEmployees) {
+        const contract = allContracts.find((c) => c.employeeId === emp.id);
+        if (!contract) continue;
+
+        if (runType === 'THIRTEENTH_MONTH') {
+          const hireYear = Number(emp.hireDate.slice(0, 4));
+          const hireMonth = Number(emp.hireDate.slice(5, 7));
+          const monthsWorked =
+            hireYear < body.periodYear ? 12 : hireYear === body.periodYear ? Math.max(1, 13 - hireMonth) : 0;
+          const bonus = calculateThirteenthMonthBonus(
+            {
+              baseSalaryVnd: contract.baseSalaryVnd,
+              monthsWorkedInYear: monthsWorked,
+              dependentsCount: emp.dependentsCount,
+            },
+            policy,
+          );
+          totalGross += bonus.bonusGrossVnd;
+          totalNet += bonus.bonusNetVnd;
+
+          await db.insert(payslips).values({
+            enterpriseId: actor.enterpriseId,
+            legalEntityId: body.legalEntityId,
+            payrollRunId: run.id,
+            employeeId: emp.id,
+            workedDays: String(monthsWorked),
+            paidLeaveDays: '0.00',
+            baseSalaryVnd: contract.baseSalaryVnd,
+            proratedSalaryVnd: bonus.bonusGrossVnd,
+            overtimePayVnd: 0,
+            taxableAllowanceVnd: 0,
+            nonTaxableAllowanceVnd: 0,
+            grossIncomeVnd: bonus.bonusGrossVnd,
+            employeeBhxhVnd: 0,
+            employeeBhytVnd: 0,
+            employeeBhtnVnd: 0,
+            employerInsuranceVnd: 0,
+            taxableIncomeVnd: bonus.taxableBonusVnd,
+            pitVnd: bonus.pitVnd,
+            netPayVnd: bonus.bonusNetVnd,
+            snapshotJson: { policyEffectiveFrom: policyRow.effectiveFrom, runType, bonus },
+          });
+          continue;
+        }
+
+        // Monthly calculation wired to actual attendance confirmation + daily OT logs
+        const conf = confMap.get(emp.id);
+        const empDailyRows = periodAttendance.filter(
+          (a) => a.employeeId === emp.id && a.workDate.startsWith(periodStr),
+        );
+        const otWeekday = empDailyRows.reduce((s, r) => s + Number(r.otWeekdayHours), 0) || (conf ? Number(conf.otHours) : 0);
+        const otWeekend = empDailyRows.reduce((s, r) => s + Number(r.otWeekendHours), 0);
+        const otHoliday = empDailyRows.reduce((s, r) => s + Number(r.otHolidayHours), 0);
+        const otNight = empDailyRows.reduce((s, r) => s + Number(r.otNightHours), 0);
+        const workedDays = conf ? Number(conf.workedDays) : standardWorkDays;
+
+        const calc = strategy.calculate(
+          {
+            baseSalaryVnd: contract.baseSalaryVnd,
+            insuranceSalaryVnd: contract.insuranceSalaryVnd,
+            taxableAllowanceVnd: contract.taxableAllowanceVnd,
+            nonTaxableAllowanceVnd: contract.nonTaxableAllowanceVnd,
+            standardWorkDays,
+            workedDays,
+            paidLeaveDays: 0,
+            otWeekdayHours: otWeekday,
+            otWeekendHours: otWeekend,
+            otHolidayHours: otHoliday,
+            otNightHours: otNight,
+            dependentsCount: emp.dependentsCount,
+          },
+          policy,
+        );
+
+        totalGross += calc.grossIncomeVnd;
+        totalNet += calc.netPayVnd;
+        totalEmployer += calc.employerInsuranceVnd;
+
+        await db.insert(payslips).values({
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: body.legalEntityId,
+          payrollRunId: run.id,
+          employeeId: emp.id,
+          workedDays: String(workedDays),
+          paidLeaveDays: '0.00',
+          baseSalaryVnd: contract.baseSalaryVnd,
+          proratedSalaryVnd: calc.proratedSalaryVnd,
+          overtimePayVnd: calc.overtimePayVnd,
+          taxableAllowanceVnd: contract.taxableAllowanceVnd,
+          nonTaxableAllowanceVnd: contract.nonTaxableAllowanceVnd,
+          grossIncomeVnd: calc.grossIncomeVnd,
+          employeeBhxhVnd: calc.employeeBhxhVnd,
+          employeeBhytVnd: calc.employeeBhytVnd,
+          employeeBhtnVnd: calc.employeeBhtnVnd,
+          employerInsuranceVnd: calc.employerInsuranceVnd,
+          taxableIncomeVnd: calc.taxableIncomeVnd,
+          pitVnd: calc.pitVnd,
+          netPayVnd: calc.netPayVnd,
+          snapshotJson: { policyEffectiveFrom: policyRow.effectiveFrom, calculationMode, runType, calc },
+        });
+      }
+
+      const [updatedRun] = await db
+        .update(payrollRuns)
+        .set({
+          totalGrossVnd: totalGross,
+          totalNetVnd: totalNet,
+          totalEmployerCostVnd: totalEmployer,
+          previousNetVnd: previousLockedNet,
+        })
+        .where(eq(payrollRuns.id, run.id))
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'payroll:calculate_run',
+        'payroll_runs',
+        run.id,
+        {
+          legalEntityId: body.legalEntityId,
+          period: periodStr,
+          calculationMode,
+          runType,
+          totalNetVnd: totalNet,
+        },
+        headers,
+      );
+
+      return updatedRun;
+    });
+  }
+
+  async getAnnualTaxSettlementPreview(actor: RequestContextActor, year: number) {
+    const auth = authorizeAction(actor, 'payroll:read', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: actor.legalEntityId,
+    });
+    if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [allRuns, allSlips, allEmps, [policyRow]] = await Promise.all([
+        db.select().from(payrollRuns).where(eq(payrollRuns.periodYear, year)),
+        db.select().from(payslips),
+        db.select().from(employees),
+        db.select().from(statutoryPolicies).orderBy(desc(statutoryPolicies.effectiveFrom)).limit(1),
+      ]);
+      const policy = mapPolicyRow(policyRow);
+      const validRunIds = new Set(
+        allRuns
+          .filter(
+            (r) =>
+              (!actor.legalEntityId || r.legalEntityId === actor.legalEntityId) &&
+              actor.allowedLegalEntityIds.includes(r.legalEntityId),
+          )
+          .map((r) => r.id),
+      );
+      const empMap = new Map(allEmps.map((e) => [e.id, e]));
+      const grouped = new Map<string, { assessable: number; ins: number; pit: number; months: number }>();
+
+      for (const s of allSlips) {
+        if (!validRunIds.has(s.payrollRunId)) continue;
+        const curr = grouped.get(s.employeeId) ?? { assessable: 0, ins: 0, pit: 0, months: 0 };
+        curr.assessable += Math.max(0, s.grossIncomeVnd - s.nonTaxableAllowanceVnd);
+        curr.ins += s.employeeBhxhVnd + s.employeeBhytVnd + s.employeeBhtnVnd;
+        curr.pit += s.pitVnd;
+        curr.months += 1;
+        grouped.set(s.employeeId, curr);
+      }
+
+      const settlements = Array.from(grouped.entries()).map(([empId, agg]) => {
+        const emp = empMap.get(empId);
+        const res = calculateAnnualPitSettlement(
+          {
+            totalAnnualAssessableIncomeVnd: agg.assessable,
+            totalAnnualInsuranceVnd: agg.ins,
+            dependentMonths: (emp?.dependentsCount ?? 0) * 12,
+            totalPitWithheldVnd: agg.pit,
+          },
+          policy,
+        );
+        return {
+          employeeId: empId,
+          employeeCode: emp?.employeeCode ?? '',
+          employeeName: emp ? `${emp.lastName} ${emp.firstName}` : '',
+          monthsCounted: agg.months,
+          ...res,
+        };
+      });
+
+      return { year, policyEffectiveFrom: policy.effectiveFrom, settlements };
+    });
+  }
+
+  async transitionRun(
+    actor: RequestContextActor,
+    runId: string,
+    targetStatus: PayrollRunStatus,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [run] = await db.select().from(payrollRuns).where(eq(payrollRuns.id, runId)).limit(1);
+      if (!run) throw new BadRequestException('Không tìm thấy kỳ lương.');
+
+      const permMap: Record<
+        PayrollRunStatus,
+        'payroll:calculate' | 'payroll:review' | 'payroll:approve' | 'payroll:lock'
+      > = {
+        DRAFT: 'payroll:calculate',
+        CALCULATED: 'payroll:calculate',
+        REVIEWED: 'payroll:review',
+        APPROVED: 'payroll:approve',
+        LOCKED: 'payroll:lock',
+      };
+      const auth = authorizeAction(actor, permMap[targetStatus], {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: run.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const decision = transitionPayrollRunStatus(run.status as PayrollRunStatus, targetStatus);
+      if (!decision.allowed) throw new BadRequestException(decision.reason);
+
+      const [updated] = await db
+        .update(payrollRuns)
+        .set({
+          status: decision.nextStatus,
+          lockedAt: decision.nextStatus === 'LOCKED' ? new Date() : run.lockedAt,
+        })
+        .where(eq(payrollRuns.id, run.id))
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'payroll:transition_run',
+        'payroll_runs',
+        run.id,
+        { from: run.status, to: decision.nextStatus },
+        headers,
+      );
+      return updated;
+    });
+  }
+
+  async sendPayslipEmails(
+    actor: RequestContextActor,
+    runId: string,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const queued = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [run] = await db.select().from(payrollRuns).where(eq(payrollRuns.id, runId)).limit(1);
+      if (!run) throw new BadRequestException('Không tìm thấy kỳ lương.');
+
+      const auth = authorizeAction(actor, 'payroll:read', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: run.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const [slips, allEmps, allEntities, pwdRows] = await Promise.all([
+        db.select().from(payslips).where(eq(payslips.payrollRunId, run.id)),
+        db.select().from(employees),
+        db.select().from(legalEntities),
+        db.select().from(payslipPasswordPolicies).limit(1),
+      ]);
+
+      const empMap = new Map(allEmps.map((e) => [e.id, e]));
+      const le = allEntities.find((x) => x.id === run.legalEntityId);
+      const pwd = pwdRows[0];
+      const policy: PayslipPasswordPolicy = pwd
+        ? {
+            rule: pwd.rule as PayslipPasswordRule,
+            customPrefix: pwd.customPrefix ?? undefined,
+            customHint: pwd.customHint ?? undefined,
+          }
+        : { rule: 'CCCD' };
+
+      const now = new Date();
+      const jobs: Array<{
+        dispatchLogId: string;
+        idempotencyKey: string;
+        recipientEmail: string;
+        subject: string;
+        bodyText: string;
+        payslipId: string;
+        attachmentFileName: string;
+      }> = [];
+
+      for (const slip of slips) {
+        const emp = empMap.get(slip.employeeId);
+        if (!emp) continue;
+        const email = buildPayslipEmailBrief({
+          employee: {
+            employeeCode: emp.employeeCode,
+            fullName: `${emp.lastName} ${emp.firstName}`,
+            email: emp.email,
+            nationalId: emp.nationalId,
+            phone: emp.phone,
+          },
+          legalEntityName: le?.name ?? 'QHrm',
+          periodMonth: run.periodMonth,
+          periodYear: run.periodYear,
+          policy,
+        });
+
+        // Strict idempotency key per run+employee+minute window to prevent accidental double-clicks
+        const idempotencyKey = `payslip:${actor.enterpriseId}:${run.id}:${emp.id}:${Math.floor(Date.now() / 60_000)}`;
+
+        const [logRow] = await db
+          .insert(emailDispatchLogs)
+          .values({
+            enterpriseId: actor.enterpriseId,
+            employeeId: emp.id,
+            emailType: 'PAYSLIP_PDF',
+            idempotencyKey,
+            status: 'QUEUED',
+            attempts: 0,
+            provider: this.emailQueue.getProviderName(),
+            recipientEmail: email.to,
+            subject: email.subject,
+            bodyText: email.bodyText,
+            attachmentFileName: email.attachmentFileName,
+            passwordHint: email.passwordHint,
+            sentAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoNothing()
+          .returning();
+
+        if (!logRow) continue; // Duplicate within idempotency window -> safely skipped!
+
+        jobs.push({
+          dispatchLogId: logRow.id,
+          idempotencyKey,
+          recipientEmail: email.to,
+          subject: email.subject,
+          bodyText: email.bodyText,
+          payslipId: slip.id,
+          attachmentFileName: email.attachmentFileName,
+        });
+      }
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'payroll:send_payslip_emails',
+        'payroll_runs',
+        run.id,
+        { queuedCount: jobs.length, passwordRule: policy.rule },
+        headers,
+      );
+
+      return { jobs, passwordRule: policy.rule, dispatchedAt: now.toISOString() };
+    });
+
+    for (const j of queued.jobs) {
+      await this.emailQueue.enqueue({
+        enterpriseId: actor.enterpriseId,
+        dispatchLogId: j.dispatchLogId,
+        idempotencyKey: j.idempotencyKey,
+        emailType: 'PAYSLIP_PDF',
+        recipientEmail: j.recipientEmail,
+        subject: j.subject,
+        bodyText: j.bodyText,
+        payslipId: j.payslipId,
+        attachmentFileName: j.attachmentFileName,
+      });
+    }
+
+    return {
+      sentCount: queued.jobs.length,
+      queuedCount: queued.jobs.length,
+      queueMode: this.emailQueue.isRedisBacked() ? 'bullmq' : 'async-fallback',
+      passwordRule: queued.passwordRule,
+      dispatchedAt: queued.dispatchedAt,
+    };
+  }
+
+  async generatePayslipPdfBuffer(
+    actor: RequestContextActor,
+    payslipId: string,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const data = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [slip] = await db.select().from(payslips).where(eq(payslips.id, payslipId)).limit(1);
+      if (!slip) return null;
+
+      const isSelf = slip.employeeId === actor.employeeId;
+      if (!isSelf) {
+        const auth = authorizeAction(actor, 'payroll:read', {
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: slip.legalEntityId,
+        });
+        if (!auth.allowed) {
+          throw new ForbiddenException({
+            code: 'FORBIDDEN_SCOPE',
+            message: 'Bạn chỉ được tải phiếu lương cá nhân hoặc thuộc Pháp nhân được phân công.',
+            action: 'payslip:download_pdf',
+            routeTo: 'COMPANY_OWNER',
+          });
+        }
+      }
+
+      const [[emp], [run], [le], pwdRows] = await Promise.all([
+        db.select().from(employees).where(eq(employees.id, slip.employeeId)).limit(1),
+        db.select().from(payrollRuns).where(eq(payrollRuns.id, slip.payrollRunId)).limit(1),
+        db.select().from(legalEntities).where(eq(legalEntities.id, slip.legalEntityId)).limit(1),
+        db.select().from(payslipPasswordPolicies).limit(1),
+      ]);
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'payslip:download_pdf',
+        'payslips',
+        slip.id,
+        {},
+        headers,
+      );
+
+      const pwd = pwdRows[0];
+      const policy: PayslipPasswordPolicy = pwd
+        ? {
+            rule: pwd.rule as PayslipPasswordRule,
+            customPrefix: pwd.customPrefix ?? undefined,
+            customHint: pwd.customHint ?? undefined,
+          }
+        : { rule: 'CCCD' };
+
+      return { slip, emp, run, le, policy };
+    });
+
+    if (!data || !data.emp || !data.run) {
+      throw new BadRequestException('Không tìm thấy phiếu lương.');
+    }
+
+    const { password } = resolvePayslipPdfPassword(
+      {
+        employeeCode: data.emp.employeeCode,
+        fullName: `${data.emp.lastName} ${data.emp.firstName}`,
+        email: data.emp.email,
+        nationalId: data.emp.nationalId,
+        phone: data.emp.phone,
+      },
+      data.policy,
+    );
+
+    const pdfBuffer = await generatePasswordProtectedPayslipPdf({
+      employeeCode: data.emp.employeeCode,
+      employeeName: `${data.emp.lastName} ${data.emp.firstName}`,
+      legalEntityName: data.le?.name ?? 'QHrm',
+      periodLabel: `${String(data.run.periodMonth).padStart(2, '0')}/${data.run.periodYear}`,
+      workedDays: Number(data.slip.workedDays),
+      paidLeaveDays: Number(data.slip.paidLeaveDays),
+      baseSalaryVnd: data.slip.baseSalaryVnd,
+      overtimePayVnd: data.slip.overtimePayVnd,
+      taxableAllowanceVnd: data.slip.taxableAllowanceVnd,
+      nonTaxableAllowanceVnd: data.slip.nonTaxableAllowanceVnd,
+      grossIncomeVnd: data.slip.grossIncomeVnd,
+      employeeBhxhVnd: data.slip.employeeBhxhVnd,
+      employeeBhytVnd: data.slip.employeeBhytVnd,
+      employeeBhtnVnd: data.slip.employeeBhtnVnd,
+      employeeInsuranceVnd:
+        data.slip.employeeBhxhVnd + data.slip.employeeBhytVnd + data.slip.employeeBhtnVnd,
+      taxableIncomeVnd: data.slip.taxableIncomeVnd,
+      pitVnd: data.slip.pitVnd,
+      netPayVnd: data.slip.netPayVnd,
+      userPassword: password,
+    });
+
+    const fileName = `PhieuLuong_${data.emp.employeeCode}_${data.run.periodYear}-${String(data.run.periodMonth).padStart(2, '0')}.pdf`;
+    return { pdfBuffer, fileName };
+  }
+
+  private async loadExportRows(actor: RequestContextActor, runId: string) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [run] = await db.select().from(payrollRuns).where(eq(payrollRuns.id, runId)).limit(1);
+      if (!run) throw new BadRequestException('Không tìm thấy kỳ lương.');
+
+      const auth = authorizeAction(actor, 'payroll:read', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: run.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const [[le], slips, allEmps, allDepts, allContracts] = await Promise.all([
+        db.select().from(legalEntities).where(eq(legalEntities.id, run.legalEntityId)).limit(1),
+        db.select().from(payslips).where(eq(payslips.payrollRunId, run.id)),
+        db.select().from(employees),
+        db.select().from(departments),
+        db.select().from(employmentContracts),
+      ]);
+
+      const empMap = new Map(allEmps.map((e) => [e.id, e]));
+      const deptMap = new Map(allDepts.map((d) => [d.id, d]));
+
+      const rows: PayslipExportRow[] = slips.map((s) => {
+        const emp = empMap.get(s.employeeId);
+        const dept = emp?.departmentId ? deptMap.get(emp.departmentId) : undefined;
+        const contract = allContracts.find((c) => c.employeeId === s.employeeId && c.status === 'ACTIVE');
+        return {
+          employeeCode: emp?.employeeCode ?? '',
+          employeeName: emp ? `${emp.lastName} ${emp.firstName}` : '',
+          nationalId: emp?.nationalId ?? '',
+          jobTitle: emp?.jobTitle ?? '',
+          departmentName: dept?.name ?? '',
+          bankName: emp?.bankName ?? 'VCB',
+          bankAccountNumber: emp?.bankAccountNumber ?? '',
+          bankBranch: emp?.bankBranch ?? 'CN TP.HCM',
+          baseSalaryVnd: s.baseSalaryVnd,
+          insuranceSalaryVnd: contract?.insuranceSalaryVnd ?? Math.min(s.baseSalaryVnd, 46_800_000),
+          grossIncomeVnd: s.grossIncomeVnd,
+          nonTaxableAllowanceVnd: s.nonTaxableAllowanceVnd,
+          employeeBhxhVnd: s.employeeBhxhVnd,
+          employeeBhytVnd: s.employeeBhytVnd,
+          employeeBhtnVnd: s.employeeBhtnVnd,
+          employerInsuranceVnd: s.employerInsuranceVnd,
+          taxableIncomeVnd: s.taxableIncomeVnd,
+          dependentsCount: emp?.dependentsCount ?? 0,
+          pitVnd: s.pitVnd,
+          netPayVnd: s.netPayVnd,
+        };
+      });
+
+      return {
+        run,
+        meta: {
+          legalEntityName: le?.name ?? 'QHrm',
+          legalEntityTaxCode: le?.taxCode ?? '',
+          periodMonth: run.periodMonth,
+          periodYear: run.periodYear,
+        },
+        rows,
+      };
+    });
+  }
+
+  async exportBankUncExcel(
+    actor: RequestContextActor,
+    runId: string,
+    bank: BankUncTemplate,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const { run, meta, rows } = await this.loadExportRows(actor, runId);
+    const buffer = await this.excelReports.buildBankUncWorkbook(bank, meta, rows);
+    await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'payroll:export_bank_unc',
+        'payroll_runs',
+        run.id,
+        { bank, rowCount: rows.length },
+        headers,
+      );
+    });
+    const mm = String(run.periodMonth).padStart(2, '0');
+    return { buffer, fileName: `UNC_${bank}_${run.periodYear}-${mm}.xlsx` };
+  }
+
+  async exportBhxhD02LtExcel(
+    actor: RequestContextActor,
+    runId: string,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const { run, meta, rows } = await this.loadExportRows(actor, runId);
+    const buffer = await this.excelReports.buildBhxhD02LtWorkbook(meta, rows);
+    await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'payroll:export_bhxh_d02lt',
+        'payroll_runs',
+        run.id,
+        { rowCount: rows.length },
+        headers,
+      );
+    });
+    const mm = String(run.periodMonth).padStart(2, '0');
+    return { buffer, fileName: `BHXH_D02-LT_${run.periodYear}-${mm}.xlsx` };
+  }
+
+  async exportPit05KkExcel(
+    actor: RequestContextActor,
+    runId: string,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const { run, meta, rows } = await this.loadExportRows(actor, runId);
+    const buffer = await this.excelReports.buildPit05KkWorkbook(meta, rows);
+    await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'payroll:export_pit_05kk',
+        'payroll_runs',
+        run.id,
+        { rowCount: rows.length },
+        headers,
+      );
+    });
+    const mm = String(run.periodMonth).padStart(2, '0');
+    return { buffer, fileName: `TNCN_05KK_${run.periodYear}-${mm}.xlsx` };
+  }
+}

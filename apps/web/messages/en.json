@@ -1,0 +1,48 @@
+{
+  "nav": {
+    "workspace": "Workspace",
+    "dashboard": "Overview",
+    "employees": "People & Org",
+    "attendance": "Time & Leave",
+    "payroll": "Payroll",
+    "settings": "Settings & SSO",
+    "ess": "My Space (ESS)",
+    "ssoHub": "SSO Workspace Hub",
+    "allEntities": "All Entities ({count} Legal Entities)"
+  },
+  "dashboard": {
+    "title": "Executive HR Overview",
+    "currentRole": "Active Role",
+    "kpiActive": "Active Employees",
+    "kpiEntities": "{count} Legal Entities",
+    "kpiPresent": "Latest Attendance",
+    "kpiAnomalies": "{count} anomalies to resolve",
+    "kpiApprovals": "Pending Approvals",
+    "kpiApprovalsSub": "Leave, OT & Claims",
+    "kpiPayroll": "Latest Payroll Run",
+    "kpiPayrollLocked": "Not enabled",
+    "kpiPayrollLockedSub": "Requires PAYROLL Entitlement",
+    "expiryBadge": "Contract Expiry Brief (≤ 30 days)",
+    "expiryTitle": "Expiring Employment Contracts ({count})",
+    "openDirectory": "Open Directory",
+    "onboardingTitle": "Enterprise Onboarding Checklist",
+    "onboardingSub": "Complete these 4 steps to get your Enterprise ready for production HR & Payroll.",
+    "stepEntity": "1. Configure Legal Entities & Departments",
+    "stepEmployee": "2. Onboard your first Employee or Import Excel",
+    "stepVault": "3. Upload encrypted HR files (Contract / ID Card) to Vault",
+    "stepPayroll": "4. Calculate your first Vietnam Payroll Run"
+  },
+  "common": {
+    "loading": "Loading...",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "back": "Back",
+    "search": "Search...",
+    "pageOf": "Page {page} of {totalPages} ({total} records)",
+    "prev": "Previous",
+    "next": "Next",
+    "resetError": "Retry",
+    "errorTitle": "Something went wrong rendering this screen",
+    "confirmIrreversible": "I understand this action is irreversible and confirm proceeding."
+  }
+}

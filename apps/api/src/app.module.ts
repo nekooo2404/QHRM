@@ -1,16 +1,36 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { DatabaseService } from './infrastructure/db/database.service';
 import { ObjectStorageService } from './infrastructure/storage/object-storage.service';
 import { VaultKmsService } from './infrastructure/storage/vault-kms.service';
+import { EmailQueueService } from './infrastructure/email/email-queue.service';
 import { ActorResolverService } from './contexts/iam/infrastructure/actor-resolver.service';
+import { OidcJwtAuthGuard } from './contexts/iam/infrastructure/oidc-jwt-auth.guard';
+import { SsoOutboxWorkerService } from './contexts/iam/infrastructure/sso-outbox-worker.service';
 import { SSO_INTEGRATION_PORT } from './contexts/iam/application/sso-integration.port';
 import { LiveSsoAdapter, LocalDevSsoAdapter } from './contexts/iam/infrastructure/sso-adapters';
 import { IamController } from './contexts/iam/presentation/iam.controller';
+import { DocumentPageRendererService } from './contexts/core-hr/infrastructure/document-page-renderer.service';
+import { CoreHrUseCases } from './contexts/core-hr/application/core-hr.use-cases';
 import { CoreHrController } from './contexts/core-hr/presentation/core-hr.controller';
+import { AttendanceExcelImporterService } from './contexts/attendance-leave/infrastructure/attendance-excel-importer.service';
+import { AttendanceLeaveUseCases } from './contexts/attendance-leave/application/attendance-leave.use-cases';
 import { AttendanceLeaveController } from './contexts/attendance-leave/presentation/attendance-leave.controller';
+import { VietnamExcelReportsService } from './contexts/payroll/infrastructure/vietnam-excel-reports.service';
+import { PayrollUseCases } from './contexts/payroll/application/payroll.use-cases';
 import { PayrollController } from './contexts/payroll/presentation/payroll.controller';
 
 @Module({
+  imports: [
+    ThrottlerModule.forRoot([
+      {
+        name: 'default',
+        ttl: 60_000,
+        limit: 120,
+      },
+    ]),
+  ],
   controllers: [
     IamController,
     CoreHrController,
@@ -21,7 +41,15 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
     DatabaseService,
     ObjectStorageService,
     VaultKmsService,
+    EmailQueueService,
     ActorResolverService,
+    SsoOutboxWorkerService,
+    DocumentPageRendererService,
+    AttendanceExcelImporterService,
+    VietnamExcelReportsService,
+    CoreHrUseCases,
+    AttendanceLeaveUseCases,
+    PayrollUseCases,
     {
       provide: SSO_INTEGRATION_PORT,
       useFactory: () => {
@@ -38,6 +66,14 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
         }
         return new LocalDevSsoAdapter();
       },
+    },
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: OidcJwtAuthGuard,
     },
   ],
 })

@@ -9,10 +9,11 @@ import { computeHrmSignature } from '../domain/sso-hmac';
 
 /**
  * Live adapter speaking the exact HTTP + HMAC + OAuth2 contract of D:\hoapuiii\Code\SSO
- * (HrmSyncController & SiloEntitlementController).
+ * (HrmSyncController & SiloEntitlementController), hardened with outbound timeouts & token cache.
  */
 export class LiveSsoAdapter implements SsoIntegrationPort {
   readonly mode = 'live' as const;
+  private cachedToken: { token: string; expiresAt: number } | null = null;
 
   constructor(
     private readonly config: {
@@ -25,6 +26,10 @@ export class LiveSsoAdapter implements SsoIntegrationPort {
   ) {}
 
   private async getPlatformBearerToken(): Promise<string> {
+    if (this.cachedToken && this.cachedToken.expiresAt > Date.now() + 30_000) {
+      return this.cachedToken.token;
+    }
+
     const body = new URLSearchParams({
       grant_type: 'client_credentials',
       client_id: this.config.oauthClientId,
@@ -35,20 +40,24 @@ export class LiveSsoAdapter implements SsoIntegrationPort {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: body.toString(),
+      signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) {
       throw new Error(`SSO OAuth token fetch failed (${res.status})`);
     }
-    const json = (await res.json()) as { access_token: string };
+    const json = (await res.json()) as { access_token: string; expires_in?: number };
+    const ttlMs = Math.max(60, (json.expires_in ?? 300) - 30) * 1000;
+    this.cachedToken = { token: json.access_token, expiresAt: Date.now() + ttlMs };
     return json.access_token;
   }
 
   async pushIdentityEvent(
     payload: HrmIdentityEventPayload,
     idempotencyKey: string,
+    hmacSecretOverride?: string,
   ): Promise<SsoPushResult> {
     const rawBody = JSON.stringify(payload);
-    const signature = computeHrmSignature(rawBody, this.config.hmacSecret);
+    const signature = computeHrmSignature(rawBody, hmacSecretOverride ?? this.config.hmacSecret);
     const token = await this.getPlatformBearerToken();
 
     const res = await fetch(`${this.config.baseUrl}/api/v1/hrm/identity-events`, {
@@ -60,6 +69,7 @@ export class LiveSsoAdapter implements SsoIntegrationPort {
         'Idempotency-Key': idempotencyKey,
       },
       body: rawBody,
+      signal: AbortSignal.timeout(10_000),
     });
 
     if (res.status === 429) {
@@ -89,6 +99,7 @@ export class LiveSsoAdapter implements SsoIntegrationPort {
         'Idempotency-Key': `snap-${tenantSlug}-${Date.now()}`,
       },
       body: rawBody,
+      signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) {
       throw new Error(`SSO Entitlement Snapshot failed (${res.status})`);
@@ -110,6 +121,7 @@ export class LiveSsoAdapter implements SsoIntegrationPort {
         'Idempotency-Key': `ar-${randomUUID()}`,
       },
       body: rawBody,
+      signal: AbortSignal.timeout(8_000),
     });
     if (!res.ok) {
       throw new Error(`SSO Access Request failed (${res.status})`);
@@ -118,10 +130,6 @@ export class LiveSsoAdapter implements SsoIntegrationPort {
   }
 }
 
-/**
- * Local dev/TDD loopback adapter (SSO_MODE=local) mirroring the exact SSO contracts
- * so developers and tests run standalone without Keycloak/Vault.
- */
 export class LocalDevSsoAdapter implements SsoIntegrationPort {
   readonly mode = 'local' as const;
   private readonly deliveredLog: HrmIdentityEventPayload[] = [];
@@ -129,6 +137,7 @@ export class LocalDevSsoAdapter implements SsoIntegrationPort {
   async pushIdentityEvent(
     payload: HrmIdentityEventPayload,
     _idempotencyKey: string,
+    _hmacSecretOverride?: string,
   ): Promise<SsoPushResult> {
     this.deliveredLog.push(payload);
     return { outcome: 'PROCESSED' };

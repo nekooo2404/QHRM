@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   validateHrDocumentUpload,
+  validateDocumentBinary,
   encryptDocumentBuffer,
   decryptDocumentBuffer,
   canDownloadRawDocument,
@@ -60,5 +61,13 @@ describe('Encrypted HR Document Vault & Missing-File Compliance Checker', () => 
     });
     expect(compliant.isCompliant).toBe(true);
     expect(compliant.missingCategories).toEqual([]);
+  });
+
+  it('rejects spoofed binaries whose magic header bytes do not match .pdf / .docx / .doc', () => {
+    expect(validateDocumentBinary(Buffer.from('%PDF-1.7\nhello'), '.pdf').valid).toBe(true);
+    expect(validateDocumentBinary(Buffer.from('<html>not a pdf</html>'), '.pdf').valid).toBe(false);
+    expect(validateDocumentBinary(Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14]), '.docx').valid).toBe(true);
+    expect(validateDocumentBinary(Buffer.from('plain text'), '.docx').valid).toBe(false);
+    expect(validateDocumentBinary(Buffer.alloc(0), '.pdf').valid).toBe(false);
   });
 });

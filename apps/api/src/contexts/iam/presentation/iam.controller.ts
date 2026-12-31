@@ -2,19 +2,26 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Headers,
   HttpCode,
   Inject,
   Param,
   Post,
+  Req,
   UnauthorizedException,
 } from '@nestjs/common';
 import { desc, eq, and } from 'drizzle-orm';
-import type { HrmIdentityEventPayload } from '@qhrm/shared';
+import {
+  inboundSsoEventSchema,
+  submitAccessRequestSchema,
+  type RequestContextActor,
+} from '@qhrm/shared';
 import { DatabaseService } from '../../../infrastructure/db/database.service';
 import { ObjectStorageService } from '../../../infrastructure/storage/object-storage.service';
 import { VaultKmsService } from '../../../infrastructure/storage/vault-kms.service';
+import { EmailQueueService } from '../../../infrastructure/email/email-queue.service';
 import {
   auditLogs,
   departments,
@@ -22,15 +29,23 @@ import {
   enterprises,
   legalEntities,
   ssoAccessRequests,
+  ssoInboundIdempotency,
   ssoOutboxEvents,
 } from '../../../infrastructure/db/schema';
 import { ActorResolverService } from '../infrastructure/actor-resolver.service';
+import { CurrentActor, Public } from '../infrastructure/oidc-jwt-auth.guard';
+import { authorizeAction } from '../domain/rbac-policy';
 import {
   SSO_INTEGRATION_PORT,
   type SsoIntegrationPort,
 } from '../application/sso-integration.port';
 import { verifyHrmSignature } from '../domain/sso-hmac';
 import { reconcileIdentityEvent } from '../domain/identity-lifecycle';
+import { validateWithZod } from '../../../shared/zod-validation.pipe';
+
+interface RawBodyRequest {
+  rawBody?: Buffer;
+}
 
 @Controller('api/v1/iam')
 export class IamController {
@@ -40,8 +55,10 @@ export class IamController {
     @Inject(SSO_INTEGRATION_PORT) private readonly ssoPort: SsoIntegrationPort,
     @Inject(ObjectStorageService) private readonly objectStorage: ObjectStorageService,
     @Inject(VaultKmsService) private readonly vaultKms: VaultKmsService,
+    @Inject(EmailQueueService) private readonly emailQueue: EmailQueueService,
   ) {}
 
+  @Public()
   @Get('health')
   async health() {
     const [dbUp, s3Up, vaultUp] = await Promise.all([
@@ -54,20 +71,29 @@ export class IamController {
       postgresRls: dbUp,
       objectStorageS3: s3Up,
       vaultKms: vaultUp,
+      redisBullMq: this.emailQueue.isRedisBacked(),
+      emailProvider: this.emailQueue.getProviderName(),
       s3Bucket: this.objectStorage.bucket,
       ssoMode: this.ssoPort.mode,
     };
   }
 
   @Get('audit-logs')
-  async listAuditLogs(@Headers() headers: Record<string, string | string[] | undefined>) {
-    const actor = await this.actorResolver.resolveActor(headers);
+  async listAuditLogs(@CurrentActor() actor: RequestContextActor) {
+    const auth = authorizeAction(actor, 'sso_sync:manage', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: actor.legalEntityId,
+    });
+    if (!auth.allowed) {
+      throw new ForbiddenException(auth.guidedError);
+    }
+
     return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const rows = await db
         .select()
         .from(auditLogs)
         .orderBy(desc(auditLogs.createdAt))
-        .limit(50);
+        .limit(100);
       return {
         immutable: true,
         logs: rows.map((r) => ({
@@ -79,9 +105,7 @@ export class IamController {
   }
 
   @Get('bootstrap')
-  async bootstrap(@Headers() headers: Record<string, string | string[] | undefined>) {
-    const actor = await this.actorResolver.resolveActor(headers);
-
+  async bootstrap(@CurrentActor() actor: RequestContextActor) {
     const tenantData = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const [enterprise] = await db
         .select()
@@ -94,9 +118,12 @@ export class IamController {
     });
 
     const platformMeta = await this.dbService.withPlatformRead(async (db, client) => {
-      const allEnterprises = await db
-        .select({ id: enterprises.id, slug: enterprises.slug, name: enterprises.name })
-        .from(enterprises);
+      const allEnterprises =
+        this.ssoPort.mode === 'local'
+          ? await db
+              .select({ id: enterprises.id, slug: enterprises.slug, name: enterprises.name })
+              .from(enterprises)
+          : [];
 
       let demoPersonas: Array<{
         email: string;
@@ -108,7 +135,7 @@ export class IamController {
         legalEntityId: string;
       }> = [];
 
-      if (this.ssoPort.mode === 'local') {
+      if (process.env.NODE_ENV !== 'production' && this.ssoPort.mode === 'local') {
         const res = await client.query<{
           email: string;
           first_name: string;
@@ -146,17 +173,26 @@ export class IamController {
   }
 
   @Get('outbox')
-  async listOutbox(@Headers() headers: Record<string, string | string[] | undefined>) {
-    const actor = await this.actorResolver.resolveActor(headers);
+  async listOutbox(@CurrentActor() actor: RequestContextActor) {
+    const auth = authorizeAction(actor, 'sso_sync:manage', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: actor.legalEntityId,
+    });
+    if (!auth.allowed) {
+      throw new ForbiddenException(auth.guidedError);
+    }
+
     return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const events = await db
         .select()
         .from(ssoOutboxEvents)
-        .orderBy(desc(ssoOutboxEvents.createdAt));
+        .orderBy(desc(ssoOutboxEvents.createdAt))
+        .limit(100);
       const accessRequests = await db
         .select()
         .from(ssoAccessRequests)
-        .orderBy(desc(ssoAccessRequests.createdAt));
+        .orderBy(desc(ssoAccessRequests.createdAt))
+        .limit(100);
 
       return {
         ssoMode: this.ssoPort.mode,
@@ -168,10 +204,18 @@ export class IamController {
 
   @Post('outbox/:id/retry')
   async retryOutboxEvent(
+    @CurrentActor() actor: RequestContextActor,
     @Headers() headers: Record<string, string | string[] | undefined>,
     @Param('id') id: string,
   ) {
-    const actor = await this.actorResolver.resolveActor(headers);
+    const auth = authorizeAction(actor, 'sso_sync:manage', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: actor.legalEntityId,
+    });
+    if (!auth.allowed) {
+      throw new ForbiddenException(auth.guidedError);
+    }
+
     const event = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const [row] = await db
         .select()
@@ -185,9 +229,11 @@ export class IamController {
       throw new BadRequestException('Không tìm thấy sự kiện Outbox trong Enterprise hiện tại.');
     }
 
+    const hmacSecret = await this.vaultKms.getEnterpriseHmacSecret(actor.enterpriseId);
     const push = await this.ssoPort.pushIdentityEvent(
-      event.payloadJson as HrmIdentityEventPayload,
+      event.payloadJson as never,
       event.operationId,
+      hmacSecret,
     );
     const nextAttempts = event.attempts + 1;
     const isSent = push.outcome === 'PROCESSED' || push.outcome === 'IGNORED_STALE';
@@ -205,26 +251,26 @@ export class IamController {
         .where(eq(ssoOutboxEvents.id, id))
         .returning();
 
-      await this.actorResolver.recordAudit(db, actor, 'sso_outbox:retry', 'sso_outbox_events', id, {
-        outcome: push.outcome,
-        status: nextStatus,
-      });
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'sso_outbox:retry',
+        'sso_outbox_events',
+        id,
+        { outcome: push.outcome, status: nextStatus },
+        headers,
+      );
       return updated;
     });
   }
 
   @Post('access-requests')
   async submitAccessRequest(
+    @CurrentActor() actor: RequestContextActor,
     @Headers() headers: Record<string, string | string[] | undefined>,
-    @Body()
-    body: {
-      moduleCode: string;
-      action: string;
-      reason: string;
-      routeTo?: 'COMPANY_OWNER' | 'APP_ADMIN' | 'GLOBAL_ADMIN';
-    },
+    @Body() rawBody: unknown,
   ) {
-    const actor = await this.actorResolver.resolveActor(headers);
+    const body = validateWithZod(submitAccessRequestSchema, rawBody);
     const routeTo =
       body.routeTo ?? (actor.role === 'TENANT_ADMIN' ? 'GLOBAL_ADMIN' : 'COMPANY_OWNER');
     const remote = await this.ssoPort.submitAccessRequest({
@@ -257,6 +303,7 @@ export class IamController {
         'sso_access_requests',
         created.id,
         { moduleCode: body.moduleCode, routeTo },
+        headers,
       );
       return created;
     });
@@ -264,26 +311,24 @@ export class IamController {
 
   /**
    * Inbound webhook receiving bidirectional IdentityLifecycle events from SSO Core HRM.
-   * Enforces per-tenant HMAC (`X-HRM-Signature`), `Idempotency-Key`, and monotonic `sourceVersion` LWW
-   * inside an RLS-scoped PostgreSQL transaction.
+   * Enforces:
+   * - Exact raw request body HMAC verification using per-Enterprise Vault HMAC secret
+   * - Persistent Idempotency-Key deduplication (`sso_inbound_idempotency`)
+   * - Monotonic `sourceVersion` LWW inside RLS-scoped transaction
    */
+  @Public()
   @Post('sso/inbound-identity-events')
   @HttpCode(200)
   async ingestInboundSsoEvent(
+    @Req() req: RawBodyRequest,
     @Headers('x-hrm-signature') signature: string | undefined,
     @Headers('idempotency-key') idempotencyKey: string | undefined,
-    @Body() payload: HrmIdentityEventPayload,
+    @Body() rawPayload: unknown,
   ) {
     if (!idempotencyKey) {
       throw new BadRequestException('Missing Idempotency-Key header');
     }
-    const secret = process.env.SSO_HMAC_SECRET ?? 'local-dev-per-tenant-hmac-secret';
-    if (
-      this.ssoPort.mode === 'live' &&
-      !verifyHrmSignature(JSON.stringify(payload), signature ?? '', secret)
-    ) {
-      throw new UnauthorizedException('Invalid X-HRM-Signature');
-    }
+    const payload = validateWithZod(inboundSsoEventSchema, rawPayload);
 
     const enterprise = await this.dbService.withPlatformRead(async (db) => {
       const [row] = await db
@@ -297,7 +342,31 @@ export class IamController {
       throw new BadRequestException(`Unknown Enterprise slug: ${payload.tenantSlug}`);
     }
 
+    const secret = await this.vaultKms.getEnterpriseHmacSecret(enterprise.id);
+    const bodyToVerify = req.rawBody ?? Buffer.from(JSON.stringify(rawPayload), 'utf8');
+    if (
+      (this.ssoPort.mode === 'live' || Boolean(signature)) &&
+      !verifyHrmSignature(bodyToVerify, signature ?? '', secret)
+    ) {
+      throw new UnauthorizedException('Invalid X-HRM-Signature');
+    }
+
     return this.dbService.withTenantTx(enterprise.id, async (db) => {
+      // Idempotency replay protection
+      const [prior] = await db
+        .select()
+        .from(ssoInboundIdempotency)
+        .where(eq(ssoInboundIdempotency.idempotencyKey, idempotencyKey))
+        .limit(1);
+      if (prior) {
+        return {
+          outcome: prior.outcome,
+          idempotentReplay: true,
+          employeeCode: payload.employeeCode,
+          sourceVersion: payload.sourceVersion,
+        };
+      }
+
       const [existing] = await db
         .select()
         .from(employees)
@@ -361,11 +430,37 @@ export class IamController {
         }
       }
 
+      await db.insert(ssoInboundIdempotency).values({
+        enterpriseId: enterprise.id,
+        idempotencyKey,
+        operationId: payload.operationId,
+        outcome: decision.outcome,
+      });
+
       return {
         outcome: decision.outcome,
         employeeCode: payload.employeeCode,
         sourceVersion: decision.nextState.sourceVersion,
       };
     });
+  }
+
+  /**
+   * Email delivery webhook (Resend / AWS SES SNS / SMTP bounce feedback)
+   */
+  @Public()
+  @Post('webhooks/email-events')
+  @HttpCode(200)
+  async ingestEmailBounceWebhook(
+    @Body() body: { enterpriseId?: string; messageId?: string; event?: string; reason?: string },
+  ) {
+    if (body.enterpriseId && body.messageId && body.event === 'BOUNCED') {
+      await this.emailQueue.recordBounceEvent(
+        body.enterpriseId,
+        body.messageId,
+        body.reason ?? 'Recipient address bounced',
+      );
+    }
+    return { received: true };
   }
 }

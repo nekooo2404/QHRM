@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 export type SystemRole =
   | 'PLATFORM_ADMIN'
   | 'TENANT_ADMIN'
@@ -66,6 +68,9 @@ export interface HrmIdentityEventPayload {
 }
 
 export type PayrollRunStatus = 'DRAFT' | 'CALCULATED' | 'REVIEWED' | 'APPROVED' | 'LOCKED';
+export type PayrollCalculationMode = 'GROSS_TO_NET' | 'NET_TO_GROSS';
+export type PayrollRunType = 'MONTHLY' | 'THIRTEENTH_MONTH' | 'ANNUAL_TAX_SETTLEMENT';
+export type BankUncTemplate = 'VCB' | 'TCB' | 'BIDV';
 
 export type ContractType =
   | 'PROBATION'
@@ -97,11 +102,9 @@ export type AttendanceConfirmationStatus =
   | 'RESOLVED';
 
 export type PayslipPasswordRule = 'CCCD' | 'PHONE' | 'EMPLOYEE_CODE' | 'CUSTOM_PREFIX_CCCD';
-
+export type EmailDeliveryStatus = 'QUEUED' | 'SENT' | 'FAILED' | 'BOUNCED';
 export type LeaveCategory = 'ANNUAL_PAID' | 'UNPAID' | 'SICK' | 'MATERNITY' | 'WEDDING_BEREAVEMENT';
-
 export type ApprovalStatus = 'PENDING_MANAGER' | 'PENDING_HR' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
-
 export type OutboxStatus = 'PENDING' | 'SENT' | 'RETRYING' | 'DLQ';
 
 export interface RequestContextActor {
@@ -124,3 +127,198 @@ export interface GuidedAccessRequestError {
   action: string;
   routeTo: 'COMPANY_OWNER' | 'APP_ADMIN' | 'GLOBAL_ADMIN';
 }
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+// ============================================================================
+// Shared Zod Validation Schemas (End-to-End API + Web Contract)
+// ============================================================================
+
+const isoDateRegex = /^\d{4}-\d{2}-\d{2}$/;
+const hhmmRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export const systemRoleSchema = z.enum([
+  'PLATFORM_ADMIN',
+  'TENANT_ADMIN',
+  'ENTITY_HR_ADMIN',
+  'PAYROLL_ADMIN',
+  'LINE_MANAGER',
+  'EMPLOYEE',
+]);
+
+export const contractTypeSchema = z.enum([
+  'PROBATION',
+  'FIXED_TERM_12M',
+  'FIXED_TERM_36M',
+  'INDEFINITE',
+]);
+
+export const hrDocumentCategorySchema = z.enum([
+  'CONTRACT',
+  'CONTRACT_ADDENDUM',
+  'CONTRACT_RENEWAL',
+  'SALARY_DECISION',
+  'APPOINTMENT_DECISION',
+  'OFFBOARDING_DOSSIER',
+  'ID_CARD',
+]);
+
+export const approvalRequestTypeSchema = z.enum([
+  'LEAVE',
+  'OVERTIME',
+  'ATTENDANCE_CORRECTION',
+  'EARLY_ARRIVAL',
+  'LATE_DEPARTURE',
+  'ATTENDANCE_CLAIM',
+]);
+
+export const leaveCategorySchema = z.enum([
+  'ANNUAL_PAID',
+  'UNPAID',
+  'SICK',
+  'MATERNITY',
+  'WEDDING_BEREAVEMENT',
+]);
+
+export const payrollRunStatusSchema = z.enum([
+  'DRAFT',
+  'CALCULATED',
+  'REVIEWED',
+  'APPROVED',
+  'LOCKED',
+]);
+
+export const payslipPasswordRuleSchema = z.enum([
+  'CCCD',
+  'PHONE',
+  'EMPLOYEE_CODE',
+  'CUSTOM_PREFIX_CCCD',
+]);
+
+export const createEmployeeSchema = z.object({
+  legalEntityId: z.string().uuid(),
+  departmentId: z.string().uuid(),
+  employeeCode: z.string().trim().min(2).max(48),
+  email: z.string().trim().email().max(180),
+  firstName: z.string().trim().min(1).max(100),
+  lastName: z.string().trim().min(1).max(100),
+  jobTitle: z.string().trim().min(2).max(140),
+  role: systemRoleSchema.optional(),
+  dependentsCount: z.coerce.number().int().min(0).max(20).optional(),
+  baseSalaryVnd: z.coerce.number().int().min(1_000_000).max(2_000_000_000),
+  contractType: contractTypeSchema,
+  nationalId: z
+    .string()
+    .trim()
+    .regex(/^\d{9,12}$/, 'CCCD/CMND phải gồm 9–12 chữ số')
+    .optional(),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^0\d{9,10}$/, 'Số điện thoại Việt Nam phải gồm 10–11 chữ số bắt đầu bằng 0')
+    .optional(),
+  bankName: z.enum(['VCB', 'TCB', 'BIDV', 'ACB', 'VPB', 'MB', 'OTHER']).optional(),
+  bankAccountNumber: z.string().trim().max(64).optional(),
+  bankBranch: z.string().trim().max(120).optional(),
+});
+
+export const transferEmployeeSchema = z.object({
+  toLegalEntityId: z.string().uuid(),
+  toDepartmentId: z.string().uuid(),
+  reason: z.string().trim().min(3).max(500),
+});
+
+export const offboardEmployeeSchema = z.object({
+  terminationReason: z.string().trim().min(3).max(500),
+  terminatedAt: z.string().regex(isoDateRegex).optional(),
+});
+
+export const uploadDocumentSchema = z.object({
+  employeeId: z.string().uuid(),
+  category: hrDocumentCategorySchema,
+  fileName: z.string().trim().min(3).max(255),
+  mimeType: z.string().trim().min(3).max(120),
+  // Max ~10MB binary (~13.4MB base64)
+  contentBase64: z.string().min(4).max(14_000_000),
+});
+
+export const checkInSchema = z.object({
+  time: z.string().regex(hhmmRegex).optional(),
+  workDate: z.string().regex(isoDateRegex).optional(),
+  mode: z.enum(['IN', 'OUT']).optional(),
+});
+
+export const submitApprovalRequestSchema = z.object({
+  requestType: approvalRequestTypeSchema,
+  leaveCategory: leaveCategorySchema.optional(),
+  startDate: z.string().regex(isoDateRegex),
+  endDate: z.string().regex(isoDateRegex),
+  daysOrHours: z.coerce.number().positive().max(365),
+  reason: z.string().trim().min(3).max(500),
+});
+
+export const decideApprovalRequestSchema = z.object({
+  decision: z.enum(['APPROVE', 'REJECT']),
+  rejectionReason: z.string().trim().max(500).optional(),
+});
+
+export const claimAttendanceSchema = z.object({
+  workDate: z.string().regex(isoDateRegex),
+  period: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+  reason: z.string().trim().min(3).max(500),
+});
+
+export const calculatePayrollRunSchema = z.object({
+  legalEntityId: z.string().uuid(),
+  periodYear: z.coerce.number().int().min(2020).max(2100),
+  periodMonth: z.coerce.number().int().min(1).max(12),
+  standardWorkDays: z.coerce.number().int().min(1).max(31).optional(),
+  calculationMode: z.enum(['GROSS_TO_NET', 'NET_TO_GROSS']).optional(),
+  runType: z.enum(['MONTHLY', 'THIRTEENTH_MONTH', 'ANNUAL_TAX_SETTLEMENT']).optional(),
+});
+
+export const transitionPayrollRunSchema = z.object({
+  targetStatus: payrollRunStatusSchema,
+});
+
+export const updatePasswordPolicySchema = z.object({
+  rule: payslipPasswordRuleSchema,
+  customPrefix: z.string().trim().max(32).optional(),
+  customHint: z.string().trim().max(300).optional(),
+});
+
+export const submitAccessRequestSchema = z.object({
+  moduleCode: z.string().trim().min(2).max(48),
+  action: z.string().trim().min(2).max(120),
+  reason: z.string().trim().min(5).max(600),
+  routeTo: z.enum(['COMPANY_OWNER', 'APP_ADMIN', 'GLOBAL_ADMIN']).optional(),
+});
+
+export const inboundSsoEventSchema = z.object({
+  operationId: z.string().trim().min(2).max(128),
+  tenantSlug: z.string().trim().min(2).max(64),
+  employeeCode: z.string().trim().min(2).max(48),
+  sourceVersion: z.coerce.number().int().min(1),
+  eventType: z.enum([
+    'EMPLOYEE_CREATED',
+    'EMPLOYEE_UPDATED',
+    'EMPLOYEE_TERMINATED',
+    'EMPLOYEE_REACTIVATED',
+  ]),
+  email: z.string().trim().email().max(180),
+  firstName: z.string().trim().max(100),
+  lastName: z.string().trim().max(100),
+});
+
+export const importExcelSchema = z.object({
+  fileName: z.string().trim().min(3).max(255),
+  contentBase64: z.string().min(4).max(14_000_000),
+  vendor: z.enum(['ZKTECO', 'HIKVISION', 'RONALD_JACK', 'GENERIC']).optional(),
+  legalEntityId: z.string().uuid().optional(),
+});

@@ -1,0 +1,48 @@
+{
+  "nav": {
+    "workspace": "Không gian làm việc",
+    "dashboard": "Tổng quan",
+    "employees": "Nhân sự & Tổ chức",
+    "attendance": "Chấm công & Phép",
+    "payroll": "Bảng lương",
+    "settings": "Cấu hình & SSO",
+    "ess": "Cổng Cá nhân (ESS)",
+    "ssoHub": "SSO Workspace Hub",
+    "allEntities": "Toàn Tập đoàn ({count} Pháp nhân)"
+  },
+  "dashboard": {
+    "title": "Tổng quan Điều hành Nhân sự",
+    "currentRole": "Vai trò hiện tại",
+    "kpiActive": "Nhân sự đang làm việc",
+    "kpiEntities": "{count} Pháp nhân",
+    "kpiPresent": "Chấm công gần nhất",
+    "kpiAnomalies": "{count} bất thường cần xử lý",
+    "kpiApprovals": "Đơn chờ phê duyệt",
+    "kpiApprovalsSub": "Nghỉ phép, OT, giải trình",
+    "kpiPayroll": "Kỳ lương mới nhất",
+    "kpiPayrollLocked": "Chưa bật",
+    "kpiPayrollLockedSub": "Yêu cầu mở Entitlement PAYROLL",
+    "expiryBadge": "Contract Expiry Brief (≤ 30 ngày)",
+    "expiryTitle": "Hợp đồng sắp hết hạn cần tái ký ({count})",
+    "openDirectory": "Mở Hồ sơ",
+    "onboardingTitle": "Hướng dẫn thiết lập Enterprise mới (Onboarding Checklist)",
+    "onboardingSub": "Hoàn thành 4 bước dưới đây để vận hành QHrm chuẩn Enterprise cho doanh nghiệp của bạn.",
+    "stepEntity": "1. Khởi tạo Pháp nhân & Cơ cấu Phòng ban",
+    "stepEmployee": "2. Tiếp nhận nhân sự đầu tiên hoặc Import Excel",
+    "stepVault": "3. Tải lên hồ sơ mã hóa (HĐLĐ / CCCD) vào Vault",
+    "stepPayroll": "4. Chạy kỳ lương đầu tiên (Gross→Net / Net→Gross)"
+  },
+  "common": {
+    "loading": "Đang tải dữ liệu...",
+    "cancel": "Hủy bỏ",
+    "confirm": "Xác nhận",
+    "back": "Quay lại",
+    "search": "Tìm kiếm...",
+    "pageOf": "Trang {page} / {totalPages} ({total} bản ghi)",
+    "prev": "Trang trước",
+    "next": "Trang sau",
+    "resetError": "Thử tải lại",
+    "errorTitle": "Đã xảy ra sự cố khi hiển thị màn hình",
+    "confirmIrreversible": "Tôi hiểu thao tác này không thể hoàn tác và xác nhận thực hiện."
+  }
+}

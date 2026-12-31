@@ -46,21 +46,34 @@ describe('Password-Protected PDF Payslip & Configurable Email Template', () => {
     expect(email.attachmentFileName).toBe('PhieuLuong_QTS-005_2026-12.pdf');
   });
 
-  it('generates a real encrypted PDF binary protected by userPassword', async () => {
+  it('generates a real encrypted PDF binary with embedded Vietnamese Unicode font protected by userPassword', async () => {
     const pdfBuffer = await generatePasswordProtectedPayslipPdf({
       employeeCode: employee.employeeCode,
-      employeeName: employee.fullName,
-      legalEntityName: 'QTS Tech',
+      employeeName: 'Phạm Khánh Linh — Kỹ sư Phần mềm',
+      legalEntityName: 'Công ty Cổ phần Công nghệ QTS (TP. Hồ Chí Minh)',
       periodLabel: '12/2026',
       workedDays: 22,
-      grossIncomeVnd: 40_000_000,
+      paidLeaveDays: 1,
+      baseSalaryVnd: 38_000_000,
+      overtimePayVnd: 1_200_000,
+      taxableAllowanceVnd: 1_500_000,
+      nonTaxableAllowanceVnd: 730_000,
+      grossIncomeVnd: 41_430_000,
+      employeeBhxhVnd: 3_040_000,
+      employeeBhytVnd: 570_000,
+      employeeBhtnVnd: 380_000,
       employeeInsuranceVnd: 3_990_000,
-      pitVnd: 2_850_000,
-      netPayVnd: 33_160_000,
+      taxableIncomeVnd: 25_710_000,
+      pitVnd: 3_492_000,
+      netPayVnd: 33_948_000,
       userPassword: employee.nationalId,
     });
 
     expect(pdfBuffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
     expect(pdfBuffer.includes(Buffer.from('/Encrypt'))).toBe(true);
+    // Embedded TrueType Unicode font (BeVietnamPro / DejaVuSans) instead of default Helvetica
+    expect(pdfBuffer.includes(Buffer.from('/FontDescriptor'))).toBe(true);
+    expect(pdfBuffer.includes(Buffer.from('/Type0'))).toBe(true);
+    expect(pdfBuffer.length).toBeGreaterThan(15_000);
   });
 });

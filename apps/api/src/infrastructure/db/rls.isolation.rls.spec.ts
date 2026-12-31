@@ -130,11 +130,12 @@ describe('Enterprise Production Verification — Versioned Migrations, Immutable
     expect(secondRun.skipped).toContain('0001_initial_schema.sql');
     expect(secondRun.skipped).toContain('0002_rls_and_immutable_audit.sql');
     expect(secondRun.skipped).toContain('0003_hr_documents_object_storage_vault.sql');
+    expect(secondRun.skipped).toContain('0004_enterprise_production_hardening.sql');
 
     const migRows = await adminPool.query<{ filename: string; checksum: string }>(
       `SELECT filename, checksum FROM public.__qhrm_migrations ORDER BY filename`,
     );
-    expect(migRows.rows.length).toBeGreaterThanOrEqual(3);
+    expect(migRows.rows.length).toBeGreaterThanOrEqual(4);
     expect(migRows.rows.every((r) => r.checksum.length === 64)).toBe(true);
   });
 

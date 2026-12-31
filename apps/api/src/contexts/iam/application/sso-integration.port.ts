@@ -17,7 +17,11 @@ export interface SsoAccessRequestInput {
 
 export interface SsoIntegrationPort {
   readonly mode: 'live' | 'local';
-  pushIdentityEvent(payload: HrmIdentityEventPayload, idempotencyKey: string): Promise<SsoPushResult>;
+  pushIdentityEvent(
+    payload: HrmIdentityEventPayload,
+    idempotencyKey: string,
+    hmacSecretOverride?: string,
+  ): Promise<SsoPushResult>;
   fetchEntitlementSnapshot(tenantSlug: string, productCode: string): Promise<EntitlementSnapshot>;
   submitAccessRequest(input: SsoAccessRequestInput): Promise<{ id: string; status: string }>;
 }
