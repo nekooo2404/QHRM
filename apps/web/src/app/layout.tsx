@@ -16,6 +16,9 @@ export const metadata: Metadata = {
   title: 'QHRM — Quản trị Nhân sự & Tiền lương Doanh nghiệp',
   description:
     'Hệ thống Quản trị Nhân sự, Chấm công và Tiền lương chuẩn Doanh nghiệp Việt Nam.',
+  icons: {
+    icon: '/favicon.svg',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
