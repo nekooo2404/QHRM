@@ -7,7 +7,7 @@ disable_mlock = false
 cluster_name = "qhrm-vault-prod"
 
 storage "raft" {
-  path    = "/vault/data"
+  path    = "/vault/file"
   node_id = "qhrm-vault-1"
 }
 

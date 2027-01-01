@@ -118,7 +118,7 @@ services:
       - "127.0.0.1:8209:8200"
     volumes:
       - ./infra/vault/vault.hcl:/vault/config/vault.hcl:ro
-      - qhrm_prod_vault_raft_data:/vault/data
+      - qhrm_prod_vault_raft_data:/vault/file
     networks:
       - qhrm_internal
     healthcheck:
