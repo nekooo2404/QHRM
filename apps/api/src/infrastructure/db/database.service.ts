@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Pool, PoolClient } from 'pg';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from './schema';
@@ -10,7 +10,7 @@ export type QhrmDb = NodePgDatabase<typeof schema>;
 export class DatabaseService implements OnModuleDestroy {
   private readonly pool: Pool;
 
-  constructor(connectionString?: string) {
+  constructor(@Optional() @Inject('QHRM_DATABASE_URL') connectionString?: string) {
     this.pool = new Pool({
       connectionString:
         connectionString ??

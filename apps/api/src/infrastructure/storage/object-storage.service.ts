@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CreateBucketCommand,
   GetObjectCommand,
@@ -17,13 +17,17 @@ export class ObjectStorageService {
   readonly bucket: string;
   private bucketReady = false;
 
-  constructor(config?: {
-    endpoint?: string;
-    region?: string;
-    accessKeyId?: string;
-    secretAccessKey?: string;
-    bucket?: string;
-  }) {
+  constructor(
+    @Optional()
+    @Inject('QHRM_S3_CONFIG')
+    config?: {
+      endpoint?: string;
+      region?: string;
+      accessKeyId?: string;
+      secretAccessKey?: string;
+      bucket?: string;
+    },
+  ) {
     this.bucket = config?.bucket ?? process.env.S3_BUCKET ?? 'qhrm-vault';
     this.client = new S3Client({
       endpoint: config?.endpoint ?? process.env.S3_ENDPOINT ?? 'http://127.0.0.1:9009',

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 
 export interface EnterpriseKmsKey {
@@ -19,7 +19,11 @@ export class VaultKmsService {
   private readonly vaultToken: string;
   private readonly keyCache = new Map<string, { value: EnterpriseKmsKey; expiresAt: number }>();
 
-  constructor(config?: { vaultAddr?: string; vaultToken?: string }) {
+  constructor(
+    @Optional()
+    @Inject('QHRM_VAULT_CONFIG')
+    config?: { vaultAddr?: string; vaultToken?: string },
+  ) {
     this.vaultAddr = (config?.vaultAddr ?? process.env.VAULT_ADDR ?? 'http://127.0.0.1:8209').replace(
       /\/$/,
       '',
