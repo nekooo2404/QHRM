@@ -170,7 +170,7 @@ export function generatePasswordProtectedPayslipPdf(input: PayslipPdfInput): Pro
       info: {
         Title: `Phiếu lương ${input.employeeCode} — ${input.periodLabel}`,
         Author: input.legalEntityName,
-        Subject: 'Phiếu lương bảo mật QHrm Enterprise',
+        Subject: 'Phiếu lương bảo mật QHRM Enterprise',
       },
     });
 
@@ -277,7 +277,7 @@ export function generatePasswordProtectedPayslipPdf(input: PayslipPdfInput): Pro
       .fontSize(8.5)
       .fillColor('#64748b')
       .text(
-        'Tệp PDF này được mã hóa mật khẩu, nhúng font Unicode tiếng Việt (BeVietnamPro) và khóa quyền sao chép/chỉnh sửa bởi hệ thống QHrm Enterprise.',
+        'Tệp PDF này được mã hóa mật khẩu, nhúng font Unicode tiếng Việt (BeVietnamPro) và khóa quyền sao chép/chỉnh sửa bởi hệ thống QHRM Enterprise.',
         48,
         doc.y,
         { width: 499 },

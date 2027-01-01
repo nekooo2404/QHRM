@@ -4,13 +4,13 @@ Hybrid event-and-schedule loop synchronizing **Employee** identity with SSO **Co
 
 ## Trigger
 
-- **Event**: Employee created, core profile updated, transferred across **Legal Entities**, or terminated in QHrm; OR inbound identity event received from SSO **Core HRM**.
+- **Event**: Employee created, core profile updated, transferred across **Legal Entities**, or terminated in QHRM; OR inbound identity event received from SSO **Core HRM**.
 - **Schedule**: Daily at `08:00` (`Asia/Ho_Chi_Minh`) scanning contracts expiring in `30`, `15`, or `7` days.
 
 ## Automated Work (Push Right)
 
 ### Identity Sync Path (No Human Checkpoint on Happy Path)
-1. On QHrm mutation: increments `sourceVersion`, writes an `HrmIdentityEventRequest` payload to the PostgreSQL **Transactional Outbox** in the same transaction.
+1. On QHRM mutation: increments `sourceVersion`, writes an `HrmIdentityEventRequest` payload to the PostgreSQL **Transactional Outbox** in the same transaction.
 2. Outbox worker signs payload with per-Enterprise HMAC (`X-HRM-Signature`), attaches `Idempotency-Key` and OAuth2 JWT (`SCOPE_hrm:sync`), and posts to SSO `/api/v1/hrm/identity-events`.
 3. Retries transient failures respecting `Retry-After` (`429`) and exponential backoff; moves permanently failing items to `DLQ`.
 4. On inbound SSO event: verifies HMAC + `Idempotency-Key`, applies version-guarded LWW (`incoming.sourceVersion > current.sourceVersion`) via `IdentityLifecycle`.

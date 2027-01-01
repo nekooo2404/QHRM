@@ -16,7 +16,7 @@ export interface IdentityReconcileResult {
 
 /**
  * Single IdentityLifecycle reconciliation seam (ADR-0002):
- * Enforces monotonic sourceVersion Last-Write-Wins between QHrm and SSO Core HRM.
+ * Enforces monotonic sourceVersion Last-Write-Wins between QHRM and SSO Core HRM.
  */
 export function reconcileIdentityEvent(
   current: IdentityProfileState | null,

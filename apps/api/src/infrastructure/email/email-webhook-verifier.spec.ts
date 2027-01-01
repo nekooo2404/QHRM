@@ -13,7 +13,7 @@ describe('Cryptographic Email Webhook Verifier (HMAC + Svix/Resend + Replay Guar
     reason: '550 User unknown',
   });
 
-  it('verifies valid QHrm HMAC-SHA256 webhook signatures and rejects tampered or stale requests', () => {
+  it('verifies valid QHRM HMAC-SHA256 webhook signatures and rejects tampered or stale requests', () => {
     const secret = 'qhrm_prod_webhook_secret_2027';
     const nowMs = 1_800_000_000_000;
     const ts = Math.floor(nowMs / 1000);

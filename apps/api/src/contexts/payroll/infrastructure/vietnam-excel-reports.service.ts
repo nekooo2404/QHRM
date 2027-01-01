@@ -57,7 +57,7 @@ export class VietnamExcelReportsService {
     }
 
     const wb = new ExcelJS.Workbook();
-    wb.creator = 'QHrm Enterprise Payroll';
+    wb.creator = 'QHRM Enterprise Payroll';
     wb.created = new Date();
     const mm = String(meta.periodMonth).padStart(2, '0');
     const ws = wb.addWorksheet(`UNC_${bank}_${meta.periodYear}${mm}`);
@@ -125,7 +125,7 @@ export class VietnamExcelReportsService {
 
   async buildBhxhD02LtWorkbook(meta: PayrollExportMeta, rows: PayslipExportRow[]): Promise<Buffer> {
     const wb = new ExcelJS.Workbook();
-    wb.creator = 'QHrm Enterprise Payroll';
+    wb.creator = 'QHRM Enterprise Payroll';
     const mm = String(meta.periodMonth).padStart(2, '0');
     const ws = wb.addWorksheet(`D02-LT_${mm}_${meta.periodYear}`);
 
@@ -175,7 +175,7 @@ export class VietnamExcelReportsService {
 
   async buildPit05KkWorkbook(meta: PayrollExportMeta, rows: PayslipExportRow[]): Promise<Buffer> {
     const wb = new ExcelJS.Workbook();
-    wb.creator = 'QHrm Enterprise Payroll';
+    wb.creator = 'QHRM Enterprise Payroll';
     const mm = String(meta.periodMonth).padStart(2, '0');
     const ws = wb.addWorksheet(`05-KK-TNCN_${mm}_${meta.periodYear}`);
 

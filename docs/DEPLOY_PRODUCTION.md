@@ -1,4 +1,4 @@
-# QHrm Production Deployment Runbook — `hrm.qtsgroup.vn` (`192.168.1.101` ↔ `103.75.185.136`)
+# QHRM Production Deployment Runbook — `hrm.qtsgroup.vn` (`192.168.1.101` ↔ `103.75.185.136`)
 
 ## 1. Kiến trúc Triển khai Thực tế
 
@@ -50,7 +50,7 @@ docker exec -it qhrm-prod-vault vault operator unseal
 docker exec -it qhrm-prod-vault vault operator unseal
 docker exec -it qhrm-prod-vault vault operator unseal
 
-# Bật KV v2 engine & tạo Service Token riêng cho QHrm API
+# Bật KV v2 engine & tạo Service Token riêng cho QHRM API
 docker exec -e VAULT_TOKEN="<ROOT_TOKEN>" qhrm-prod-vault vault secrets enable -path=secret kv-v2
 docker exec -e VAULT_TOKEN="<ROOT_TOKEN>" qhrm-prod-vault vault token create -display-name=qhrm-api -orphan -period=720h
 # Copy service token vừa sinh vào biến VAULT_TOKEN trong .env.prod

@@ -32,7 +32,7 @@ export class SmtpEmailProvider implements EmailProviderPort {
   private readonly from: string;
 
   constructor() {
-    this.from = process.env.EMAIL_FROM ?? 'QHrm Payroll & HR <no-reply@qtsgroup.vn>';
+    this.from = process.env.EMAIL_FROM ?? 'QHRM Payroll & HR <no-reply@qtsgroup.vn>';
     this.transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST ?? '127.0.0.1',
       port: Number(process.env.SMTP_PORT ?? 1025),
@@ -69,7 +69,7 @@ export class ResendEmailProvider implements EmailProviderPort {
 
   constructor() {
     this.apiKey = process.env.RESEND_API_KEY ?? '';
-    this.from = process.env.EMAIL_FROM ?? 'QHrm Payroll & HR <no-reply@qtsgroup.vn>';
+    this.from = process.env.EMAIL_FROM ?? 'QHRM Payroll & HR <no-reply@qtsgroup.vn>';
   }
 
   async send(req: EmailSendRequest): Promise<EmailSendResult> {
@@ -109,7 +109,7 @@ export class AwsSesEmailProvider implements EmailProviderPort {
   private readonly from: string;
 
   constructor() {
-    this.from = process.env.EMAIL_FROM ?? 'QHrm Payroll & HR <no-reply@qtsgroup.vn>';
+    this.from = process.env.EMAIL_FROM ?? 'QHRM Payroll & HR <no-reply@qtsgroup.vn>';
     this.client = new SESClient({
       region: process.env.AWS_SES_REGION ?? 'ap-southeast-1',
     });

@@ -1,4 +1,4 @@
-# QHrm — Multi-Tenant Enterprise HRM
+# QHRM — Multi-Tenant Enterprise HRM
 
 Web application HRM Multi-Tenant (SaaS + Tập đoàn đa Pháp nhân) thiết kế theo **Clean Architecture + DDD + TDD**, tích hợp trực tiếp với **Enterprise SSO Control Plane** (`D:\hoapuiii\Code\SSO`) và tuân thủ **Luật Lao động Việt Nam**.
 

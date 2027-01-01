@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
 import {
+  ArrowUpRight,
   CalendarClock,
   CheckCircle2,
   ChevronRight,
@@ -25,7 +26,6 @@ import {
 } from '@/lib/format';
 import { useWorkspace } from '@/components/WorkspaceProvider';
 import { CardGridSkeleton, TableSkeleton } from '@/components/Skeletons';
-import { PageHeader } from '@/components/PageHeader';
 
 interface OverviewResponse {
   kpis: {
@@ -92,58 +92,113 @@ export default function DashboardPage() {
   const needsOnboarding = !isEmployeeOnly && completedSteps < onboardingSteps.length;
 
   const firstName = bootstrap?.actor.displayName?.split(' ').slice(-1)[0] ?? '';
+  const todayLabel = new Intl.DateTimeFormat('vi-VN', {
+    weekday: 'long',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(new Date());
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={`${getGreetingByTime()}${firstName ? `, ${firstName}` : ''}`}
-        description={`${bootstrap?.enterprise.name ?? ''} · ${ROLE_LABELS[bootstrap?.actor.role ?? ''] ?? ''}`}
-        actions={
-          <Link href="/ess" className="btn-primary">
-            <Clock className="h-4 w-4" />
-            Chấm công hôm nay
-          </Link>
-        }
-      />
+      {/* Bento Top Composition: Asymmetric Span-8 Workspace Focus + Span-4 Payroll Snapshot */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        <section
+          className={`apple-card flex flex-col justify-between gap-6 p-6 ${
+            isEmployeeOnly ? 'lg:col-span-12' : 'lg:col-span-8'
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium capitalize" style={{ color: 'var(--ink-tertiary)' }}>
+                {todayLabel}
+              </p>
+              <h1 className="text-2xl font-bold tracking-[-0.025em] sm:text-[1.75rem]">
+                {getGreetingByTime()}
+                {firstName ? `, ${firstName}` : ''}
+              </h1>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <span
+                  className="rounded-full px-2.5 py-0.5 text-xs font-medium"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+                >
+                  {ROLE_LABELS[bootstrap?.actor.role ?? ''] ?? bootstrap?.actor.role}
+                </span>
+                <span className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                  {bootstrap?.enterprise.name}
+                </span>
+              </div>
+            </div>
 
-      {/* Quick Actions Strip — 1 click to the most common everyday tasks */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <QuickActionLink
-          href="/ess"
-          icon={Clock}
-          title="Không gian cá nhân"
-          subtitle="Chấm công, xin phép, phiếu lương"
-        />
+            <Link href="/ess" className="btn-primary">
+              <Clock className="h-4 w-4" />
+              Chấm công hôm nay
+            </Link>
+          </div>
+
+          {/* Fast Everyday Actions Strip */}
+          <div className="grid gap-2.5 sm:grid-cols-3">
+            <CompactAction href="/ess" icon={Clock} label="Không gian cá nhân" />
+            {!isEmployeeOnly && (
+              <>
+                <CompactAction
+                  href="/attendance"
+                  icon={CalendarClock}
+                  label="Duyệt đơn & công"
+                  badge={overview.kpis.pendingApprovalsCount > 0 ? overview.kpis.pendingApprovalsCount : undefined}
+                />
+                <CompactAction href="/employees" icon={UserPlus} label="Hồ sơ nhân sự" />
+              </>
+            )}
+          </div>
+        </section>
+
         {!isEmployeeOnly && (
-          <>
-            <QuickActionLink
-              href="/attendance"
-              icon={CalendarClock}
-              title="Duyệt đơn & chấm công"
-              subtitle={
-                overview.kpis.pendingApprovalsCount > 0
-                  ? `${overview.kpis.pendingApprovalsCount} đơn đang chờ bạn xử lý`
-                  : 'Không có đơn tồn đọng'
-              }
-              badge={overview.kpis.pendingApprovalsCount > 0 ? overview.kpis.pendingApprovalsCount : undefined}
-            />
-            <QuickActionLink
-              href="/employees"
-              icon={UserPlus}
-              title="Quản lý nhân sự"
-              subtitle="Thêm nhân viên, xem hồ sơ 360°"
-            />
-            <QuickActionLink
-              href="/payroll"
-              icon={Wallet}
-              title="Tính & chốt lương"
-              subtitle="Bảng lương, thưởng và phiếu lương"
-            />
-          </>
+          <Link
+            href="/payroll"
+            className="apple-card-interactive flex flex-col justify-between gap-4 p-6 lg:col-span-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="flex h-10 w-10 items-center justify-center rounded-xl"
+                style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+              >
+                <Wallet className="h-5 w-5" />
+              </span>
+              <ArrowUpRight className="h-4 w-4" style={{ color: 'var(--ink-tertiary)' }} />
+            </div>
+
+            <div>
+              <p className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                {t('kpiPayroll')}
+              </p>
+              <p className="tabular-nums mt-1.5 text-3xl font-bold tracking-[-0.03em]" style={{ color: 'var(--accent-primary)' }}>
+                {overview.latestPayrollRun ? formatShortVnd(overview.latestPayrollRun.totalNetVnd) : t('kpiPayrollLocked')}
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t pt-3 text-xs" style={{ borderColor: 'var(--border-hairline)' }}>
+              {overview.latestPayrollRun ? (
+                <>
+                  <span className="tabular-nums font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                    Tháng {overview.latestPayrollRun.periodMonth}/{overview.latestPayrollRun.periodYear}
+                  </span>
+                  <span
+                    className="rounded-full px-2.5 py-0.5 font-medium"
+                    style={{ background: 'var(--surface-subtle)', color: 'var(--ink-primary)' }}
+                  >
+                    {PAYROLL_STATUS_LABELS[overview.latestPayrollRun.status] ?? overview.latestPayrollRun.status}
+                  </span>
+                </>
+              ) : (
+                <span style={{ color: 'var(--ink-tertiary)' }}>{t('kpiPayrollLockedSub')}</span>
+              )}
+            </div>
+          </Link>
         )}
       </div>
 
-      {/* Onboarding Checklist for newly set up companies */}
+      {/* Onboarding Checklist for newly provisioned companies */}
       {needsOnboarding && (
         <section className="apple-card p-6">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -192,17 +247,17 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {/* Actionable Key Metrics */}
+      {/* Bento Middle Row: 3 Actionable Core Metrics */}
       {!isEmployeeOnly && (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <MetricCard
+        <div className="grid gap-4 sm:grid-cols-3">
+          <BentoMetric
             href="/employees"
             icon={Users}
             label={t('kpiActive')}
             value={String(overview.kpis.totalActiveEmployees)}
             sub={t('kpiEntities', { count: overview.kpis.legalEntityCount })}
           />
-          <MetricCard
+          <BentoMetric
             href="/attendance"
             icon={Clock}
             label={t('kpiPresent')}
@@ -210,7 +265,7 @@ export default function DashboardPage() {
             sub={t('kpiAnomalies', { count: overview.kpis.attendanceAnomaliesCount })}
             tone={overview.kpis.attendanceAnomaliesCount > 0 ? 'warning' : 'default'}
           />
-          <MetricCard
+          <BentoMetric
             href="/attendance"
             icon={CalendarClock}
             label={t('kpiApprovals')}
@@ -218,21 +273,10 @@ export default function DashboardPage() {
             sub={t('kpiApprovalsSub')}
             tone={overview.kpis.pendingApprovalsCount > 0 ? 'accent' : 'default'}
           />
-          <MetricCard
-            href="/payroll"
-            icon={Wallet}
-            label={t('kpiPayroll')}
-            value={overview.latestPayrollRun ? formatShortVnd(overview.latestPayrollRun.totalNetVnd) : t('kpiPayrollLocked')}
-            sub={
-              overview.latestPayrollRun
-                ? `Tháng ${overview.latestPayrollRun.periodMonth}/${overview.latestPayrollRun.periodYear} — ${PAYROLL_STATUS_LABELS[overview.latestPayrollRun.status] ?? overview.latestPayrollRun.status}`
-                : t('kpiPayrollLockedSub')
-            }
-          />
         </div>
       )}
 
-      {/* Expiring Contracts Brief */}
+      {/* Expiring Contracts Focus Panel */}
       {!isEmployeeOnly && (
         <section className="apple-card p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -248,14 +292,11 @@ export default function DashboardPage() {
                   {t('expiryTitle', { count: overview.expiringContracts.length })}
                 </h2>
                 <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                  Nhấn vào từng nhân viên để xem hồ sơ và tái ký hợp đồng ngay
+                  Chọn nhân viên để mở hồ sơ và tái ký hợp đồng ngay
                 </p>
               </div>
             </div>
-            <Link
-              href="/employees"
-              className="btn-secondary min-h-[36px] px-3 py-1.5 text-xs"
-            >
+            <Link href="/employees" className="btn-secondary min-h-[36px] px-3 py-1.5 text-xs">
               {t('openDirectory')}
               <ChevronRight className="h-3.5 w-3.5" />
             </Link>
@@ -275,17 +316,23 @@ export default function DashboardPage() {
                 <Link
                   key={c.contractId}
                   href={`/employees/${c.employeeId}`}
-                  className="flex flex-wrap items-center justify-between gap-3 py-3.5 text-sm transition-colors hover:opacity-85"
+                  className="data-row -mx-2 flex flex-wrap items-center justify-between gap-3 rounded-xl px-2 py-3.5 text-sm transition-colors"
                 >
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold">{c.employeeName}</span>
-                      <span className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
-                        {c.employeeCode} · {c.legalEntityName}
+                      <span
+                        className="rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
+                        style={{ background: 'var(--surface-subtle)', color: 'var(--ink-secondary)' }}
+                      >
+                        {c.employeeCode}
+                      </span>
+                      <span className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>
+                        {c.legalEntityName}
                       </span>
                     </div>
-                    <p className="mt-0.5 text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                      {CONTRACT_LABELS[c.contractType] ?? c.contractType} → Gợi ý tái ký:{' '}
+                    <p className="mt-1 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                      {CONTRACT_LABELS[c.contractType] ?? c.contractType} — Gợi ý tái ký:{' '}
                       <strong style={{ color: 'var(--ink-primary)' }}>
                         {CONTRACT_LABELS[c.recommendedNextType] ?? c.recommendedNextType}
                       </strong>
@@ -310,48 +357,42 @@ export default function DashboardPage() {
   );
 }
 
-function QuickActionLink({
+function CompactAction({
   href,
   icon: Icon,
-  title,
-  subtitle,
+  label,
   badge,
 }: {
   href: string;
   icon: typeof Clock;
-  title: string;
-  subtitle: string;
+  label: string;
   badge?: number;
 }) {
   return (
-    <Link href={href} className="apple-card-interactive pressable flex items-center gap-3.5 p-4">
-      <div
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-        style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
-      >
-        <Icon className="h-5 w-5" />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="truncate text-sm font-semibold">{title}</span>
-          {badge !== undefined && (
-            <span
-              className="tabular-nums rounded-full px-2 py-0.5 text-[11px] font-semibold"
-              style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
-            >
-              {badge}
-            </span>
-          )}
-        </div>
-        <p className="truncate text-xs" style={{ color: 'var(--ink-secondary)' }}>
-          {subtitle}
-        </p>
-      </div>
+    <Link
+      href={href}
+      className="pressable flex min-h-[44px] items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-sm font-medium"
+      style={{ background: 'var(--surface-canvas)', color: 'var(--ink-primary)' }}
+    >
+      <span className="flex min-w-0 items-center gap-2.5">
+        <Icon className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+        <span className="truncate">{label}</span>
+      </span>
+      {badge !== undefined ? (
+        <span
+          className="tabular-nums rounded-full px-2 py-0.5 text-xs font-semibold"
+          style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
+        >
+          {badge}
+        </span>
+      ) : (
+        <ChevronRight className="h-4 w-4 shrink-0 opacity-45" />
+      )}
     </Link>
   );
 }
 
-function MetricCard({
+function BentoMetric({
   href,
   icon: Icon,
   label,
@@ -374,19 +415,26 @@ function MetricCard({
         : 'var(--ink-primary)';
 
   return (
-    <Link href={href} className="apple-card-interactive block p-5">
+    <Link href={href} className="apple-card-interactive flex flex-col justify-between gap-3 p-5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
           {label}
         </span>
-        <Icon className="h-4 w-4" style={{ color: 'var(--ink-tertiary)' }} />
+        <span
+          className="flex h-8 w-8 items-center justify-center rounded-lg"
+          style={{ background: 'var(--surface-canvas)', color: 'var(--ink-secondary)' }}
+        >
+          <Icon className="h-4 w-4" />
+        </span>
       </div>
-      <p className="tabular-nums mt-2.5 text-2xl font-semibold tracking-[-0.025em]" style={{ color: valueColor }}>
-        {value}
-      </p>
-      <p className="mt-1 text-xs" style={{ color: 'var(--ink-tertiary)' }}>
-        {sub}
-      </p>
+      <div>
+        <p className="tabular-nums text-3xl font-bold tracking-[-0.03em]" style={{ color: valueColor }}>
+          {value}
+        </p>
+        <p className="mt-1 text-xs" style={{ color: 'var(--ink-tertiary)' }}>
+          {sub}
+        </p>
+      </div>
     </Link>
   );
 }

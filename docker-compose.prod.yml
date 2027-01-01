@@ -1,4 +1,4 @@
-# Production Docker Compose for QHrm on qtsserver (192.168.1.101 / wg0: 10.0.0.2)
+# Production Docker Compose for QHRM on qtsserver (192.168.1.101 / wg0: 10.0.0.2)
 # Usage:
 #   cp .env.prod.example .env.prod && chmod 600 .env.prod
 #   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
@@ -168,7 +168,7 @@ services:
       SSO_OAUTH_CLIENT_ID: ${SSO_OAUTH_CLIENT_ID:-qts-hrm-prod}
       SSO_OAUTH_CLIENT_SECRET: ${SSO_OAUTH_CLIENT_SECRET}
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-resend}
-      EMAIL_FROM: ${EMAIL_FROM:-QHrm Payroll & HR <no-reply@qtsgroup.vn>}
+      EMAIL_FROM: ${EMAIL_FROM:-QHRM Payroll & HR <no-reply@qtsgroup.vn>}
       EMAIL_WEBHOOK_SECRET: ${EMAIL_WEBHOOK_SECRET}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       SMTP_HOST: ${SMTP_HOST:-}

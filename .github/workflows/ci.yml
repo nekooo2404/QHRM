@@ -1,4 +1,4 @@
-name: QHrm Enterprise CI
+name: QHRM Enterprise CI
 
 on:
   push:

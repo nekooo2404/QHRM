@@ -1,4 +1,4 @@
-# Prometheus Scrape Configuration snippet for QHrm on 192.168.1.101
+# Prometheus Scrape Configuration snippet for QHRM on 192.168.1.101
 # Merge into your central Prometheus stack (synchronized with D:\hoapuiii\Code\SSO observability).
 
 scrape_configs:

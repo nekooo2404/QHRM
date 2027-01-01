@@ -1,6 +1,6 @@
-# QHrm — Skills, Plugins & Engineering Guide
+# QHRM — Skills, Plugins & Engineering Guide
 
-Tài liệu ghi nhớ toàn bộ **Skills**, **Plugins**, và **Quy chuẩn kỹ thuật** bắt buộc cho dự án **QHrm (Multi-Tenant Enterprise HRM)** để duy trì chất lượng đồng nhất giữa các phiên làm việc.
+Tài liệu ghi nhớ toàn bộ **Skills**, **Plugins**, và **Quy chuẩn kỹ thuật** bắt buộc cho dự án **QHRM (Multi-Tenant Enterprise HRM)** để duy trì chất lượng đồng nhất giữa các phiên làm việc.
 
 ---
 
@@ -53,7 +53,7 @@ Tài liệu ghi nhớ toàn bộ **Skills**, **Plugins**, và **Quy chuẩn kỹ
   - **`accessibility`** ([`addyosmani/web-quality-skills`](https://github.com/addyosmani/web-quality-skills)), **`accessibility-engineering`** ([`addyosmani/agent-skills`](https://github.com/addyosmani/agent-skills)) & **`web-quality-audit`** ([`addyosmani/web-quality-skills`](https://github.com/addyosmani/web-quality-skills)): Kiểm toán WCAG 2.2, keyboard navigation, focus trap, Core Web Vitals và semantic HTML chuẩn production.
   - **`playwright-best-practices`** ([`currents-dev/playwright-best-practices-skill`](https://github.com/currents-dev/playwright-best-practices-skill)): Kiểm thử E2E Playwright ổn định (chống flaky) cho luồng chốt công, duyệt phép, tải PDF lương.
 
-### D. Stack Chuyên sâu (Cài từ `skills.sh` cho Production QHrm)
+### D. Stack Chuyên sâu (Cài từ `skills.sh` cho Production QHRM)
 - **NestJS & Testing**:
   - **`nestjs-best-practices`** ([`Kadajett/agent-nestjs-skills`](https://github.com/Kadajett/agent-nestjs-skills)): Chuẩn DI, Guards, Pipes, Exception Filters, Modular Monolith.
   - **`nestjs-production`** & **`nestjs-auth`** ([`nestjs/agent-skills`](https://github.com/nestjs/agent-skills)): Production hardening và OIDC/JWT Auth Guard cho NestJS.
@@ -74,7 +74,7 @@ Tài liệu ghi nhớ toàn bộ **Skills**, **Plugins**, và **Quy chuẩn kỹ
 
 ---
 
-## 3. Ràng buộc Kiến trúc Bất biến của QHrm
+## 3. Ràng buộc Kiến trúc Bất biến của QHRM
 
 1. **Multi-Tenant PostgreSQL RLS**: Mọi request nghiệp vụ chạy dưới role `qhrm_app` (`NOSUPERUSER NOBYPASSRLS`) qua `DatabaseService.withTenantTx(enterpriseId, ...)` với `SET LOCAL app.current_enterprise_id`. Mọi bảng tenant mới bắt buộc thêm migration đánh phiên bản trong `apps/api/drizzle/` và bật `ENABLE + FORCE ROW LEVEL SECURITY`.
 2. **Immutable Audit Logs**: Bảng `audit_logs` được bảo vệ bằng trigger `trg_audit_logs_immutable` và thu hồi quyền `UPDATE`/`DELETE` của `qhrm_app`. Mọi thao tác nhạy cảm (hồ sơ mã hóa, công, lương, phân quyền) phải ghi audit kèm `ip_address`.

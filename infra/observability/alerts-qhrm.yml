@@ -7,7 +7,7 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "QHrm PostgreSQL 16 is DOWN on 192.168.1.101"
+          summary: "QHRM PostgreSQL 16 is DOWN on 192.168.1.101"
           description: "PostgreSQL RLS database is unreachable for more than 1 minute."
 
       - alert: QhrmPostgresHighConnections
@@ -16,7 +16,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "QHrm PostgreSQL connection pool > 80% (160/200)"
+          summary: "QHRM PostgreSQL connection pool > 80% (160/200)"
           description: "Investigate slow queries or consider PgBouncer pooling."
 
       - alert: QhrmVaultSealed
@@ -25,5 +25,5 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "QHrm HashiCorp Vault is SEALED"
+          summary: "QHRM HashiCorp Vault is SEALED"
           description: "Encrypted HR documents and SSO HMAC operations cannot proceed until Vault is unsealed."

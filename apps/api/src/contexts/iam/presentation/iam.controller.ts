@@ -481,7 +481,7 @@ export class IamController {
   }
 
   /**
-   * Cryptographically verified Email Delivery / Bounce Webhook (Resend Svix v1 or QHrm HMAC-SHA256).
+   * Cryptographically verified Email Delivery / Bounce Webhook (Resend Svix v1 or QHRM HMAC-SHA256).
    * Rejects unsigned, tampered, or replayed (>5 min) payloads with 401 Unauthorized.
    */
   @Public()

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Zero-Surprise Production Deployment Script for QHrm on 192.168.1.101 (wg0: 10.0.0.2)
+# Zero-Surprise Production Deployment Script for QHRM on 192.168.1.101 (wg0: 10.0.0.2)
 # Usage:
 #   cd /opt/qhrm && ./infra/scripts/deploy-192.168.1.101.sh
 
@@ -37,7 +37,7 @@ echo "==> 4. Running versioned PostgreSQL migrations (including RLS + Immutable 
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" run --rm --no-deps api \
   node apps/api/dist/infrastructure/db/migrate.js
 
-echo "==> 5. Starting QHrm API & Web bound to WireGuard IP (QHRM_BIND_IP=10.0.0.2)..."
+echo "==> 5. Starting QHRM API & Web bound to WireGuard IP (QHRM_BIND_IP=10.0.0.2)..."
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d api web
 
 echo "==> 6. Verifying /healthz on 10.0.0.2:3100 and 10.0.0.2:4100..."
@@ -46,7 +46,7 @@ BIND_IP="${BIND_IP:-10.0.0.2}"
 
 for i in $(seq 1 20); do
   if curl -fsS "http://${BIND_IP}:3100/healthz" >/dev/null 2>&1; then
-    echo "SUCCESS: QHrm /healthz is healthy on http://${BIND_IP}:3100/healthz"
+    echo "SUCCESS: QHRM /healthz is healthy on http://${BIND_IP}:3100/healthz"
     curl -fsS "http://${BIND_IP}:3100/healthz"
     echo ""
     exit 0
@@ -54,5 +54,5 @@ for i in $(seq 1 20); do
   sleep 2
 done
 
-echo "ERROR: QHrm /healthz did not become healthy in time. Inspect logs with: docker compose -f $COMPOSE_FILE logs --tail=100 api web" >&2
+echo "ERROR: QHRM /healthz did not become healthy in time. Inspect logs with: docker compose -f $COMPOSE_FILE logs --tail=100 api web" >&2
 exit 1

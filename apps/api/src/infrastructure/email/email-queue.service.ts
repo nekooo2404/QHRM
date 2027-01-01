@@ -171,7 +171,7 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
     const pdfBuffer = await generatePasswordProtectedPayslipPdf({
       employeeCode: data.emp.employeeCode,
       employeeName: `${data.emp.lastName} ${data.emp.firstName}`,
-      legalEntityName: data.le?.name ?? 'QHrm',
+      legalEntityName: data.le?.name ?? 'QHRM',
       periodLabel: `${String(data.run.periodMonth).padStart(2, '0')}/${data.run.periodYear}`,
       workedDays: Number(data.slip.workedDays),
       paidLeaveDays: Number(data.slip.paidLeaveDays),

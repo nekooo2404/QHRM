@@ -38,6 +38,7 @@ import { useWorkspace } from '@/components/WorkspaceProvider';
 import { PayslipSheet, type PayslipViewItem } from '@/components/PayslipSheet';
 import { ConfirmActionDialog } from '@/components/ConfirmActionDialog';
 import { SlideOverSheet } from '@/components/SlideOverSheet';
+import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
 
@@ -339,19 +340,17 @@ export default function PayrollPage() {
         }
       />
 
-      {/* Segmented Tabs */}
-      <div className="inline-flex flex-wrap rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
-        <TabBtn active={tab === 'runs'} onClick={() => setTab('runs')}>
-          Bảng lương ({runs.length})
-        </TabBtn>
-        <TabBtn active={tab === 'adjustments'} onClick={() => setTab('adjustments')}>
-          <SlidersHorizontal className="h-3.5 w-3.5" />
-          Thưởng & Khấu trừ
-        </TabBtn>
-        <TabBtn active={tab === 'settlement'} onClick={() => setTab('settlement')}>
-          Quyết toán thuế năm
-        </TabBtn>
-      </div>
+      {/* Accessible Segmented Tabs */}
+      <SegmentedTabs
+        ariaLabel="Chế độ xem Tiền lương"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { id: 'runs', label: 'Bảng lương', count: runs.length },
+          { id: 'adjustments', label: 'Thưởng & Khấu trừ', icon: SlidersHorizontal },
+          { id: 'settlement', label: 'Quyết toán thuế năm' },
+        ]}
+      />
 
       {/* TAB 1: Payroll Runs */}
       {tab === 'runs' && (
@@ -1088,29 +1087,5 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       </span>
       {children}
     </label>
-  );
-}
-
-function TabBtn({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
-      style={{
-        background: active ? 'var(--surface-elevated)' : 'transparent',
-        color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-      }}
-    >
-      {children}
-    </button>
   );
 }

@@ -1,7 +1,7 @@
-# Caddy Production Site Block for QHrm — https://hrm.qtsgroup.vn
+# Caddy Production Site Block for QHRM — https://hrm.qtsgroup.vn
 # Matches real QTS Edge Gateway (103.75.185.136, wg0=10.0.0.1) -> qtsserver (192.168.1.101, wg0=10.0.0.2)
 # Replace the legacy `hrm.qtsgroup.vn { reverse_proxy localhost:5175 ... }` block in /etc/caddy/Caddyfile
-# once QHrm containers are running & healthy on 10.0.0.2:3100 (web) and 10.0.0.2:4100 (api).
+# once QHRM containers are running & healthy on 10.0.0.2:3100 (web) and 10.0.0.2:4100 (api).
 
 hrm.qtsgroup.vn {
 	# Allow encrypted HR documents (.pdf/.docx) & biometric Excel uploads up to 15MB

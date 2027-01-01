@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Automated Encrypted Daily Backup for QHrm Production (192.168.1.101)
+# Automated Encrypted Daily Backup for QHRM Production (192.168.1.101)
 # Backs up:
 #   1. PostgreSQL 16 (custom compressed dump with full RLS policies & audit_logs)
 #   2. HashiCorp Vault 1.18 Raft Integrated Storage Snapshot (per-Enterprise AES-256-GCM keys)
@@ -29,7 +29,7 @@ set +a
 mkdir -p "$DEST"
 chmod 700 "$BACKUP_ROOT" "$DEST"
 
-echo "[$STAMP] Starting QHrm PostgreSQL 16 dump..."
+echo "[$STAMP] Starting QHRM PostgreSQL 16 dump..."
 docker exec -e PGPASSWORD="$POSTGRES_ADMIN_PASSWORD" qhrm-prod-postgres \
   pg_dump -U "${POSTGRES_ADMIN_USER:-qhrm_admin}" -d "${POSTGRES_DB:-qhrm}" -Fc --no-owner \
   > "$DEST/qhrm-postgres.dump"
@@ -60,4 +60,4 @@ sha256sum "$DEST"/* > "$DEST/SHA256SUMS"
 echo "[$STAMP] Pruning backups older than $RETENTION_DAYS days..."
 find "$BACKUP_ROOT" -mindepth 1 -maxdepth 1 -type d -mtime "+$RETENTION_DAYS" -exec rm -rf {} +
 
-echo "[$STAMP] QHrm backup completed cleanly at $DEST"
+echo "[$STAMP] QHRM backup completed cleanly at $DEST"

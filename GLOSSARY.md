@@ -1,13 +1,13 @@
-# QHrm — Multi-Tenant HRM
+# QHRM — Multi-Tenant HRM
 
-Domain vocabulary for QHrm, a multi-tenant Human Resource Management system integrated with the Enterprise SSO control plane and modeled around Vietnam labor compliance.
+Domain vocabulary for QHRM, a multi-tenant Human Resource Management system integrated with the Enterprise SSO control plane and modeled around Vietnam labor compliance.
 
 ## Language
 
 ### Organization & Multi-Tenancy
 
 **Enterprise**:
-A customer organization subscribed to QHrm via SSO, serving as the top-level data isolation boundary.
+A customer organization subscribed to QHRM via SSO, serving as the top-level data isolation boundary.
 _Avoid_: Customer, account, client, tenant
 
 **Legal Entity**:
@@ -37,7 +37,7 @@ An **Employee** designated by the **Company Owner** to administer operations ins
 _Avoid_: Module manager, sub-admin
 
 **Entitlement Ceiling**:
-The maximum set of modules, features, seat quota, and subscription term authorized by SSO for an **Enterprise**; no role inside QHrm may exceed it.
+The maximum set of modules, features, seat quota, and subscription term authorized by SSO for an **Enterprise**; no role inside QHRM may exceed it.
 _Avoid_: License, plan, permission limit
 
 **Grace Period**:
@@ -63,7 +63,7 @@ A recorded movement of an **Employee** from one **Legal Entity** to another with
 _Avoid_: Reassignment, move
 
 **Identity Lifecycle**:
-The single seam responsible for bidirectional, version-guarded synchronization of core identity attributes between QHrm and SSO **Core HRM**.
+The single seam responsible for bidirectional, version-guarded synchronization of core identity attributes between QHRM and SSO **Core HRM**.
 _Avoid_: User sync, profile sync
 
 ### Time, Attendance & Leave

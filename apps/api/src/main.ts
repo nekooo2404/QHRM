@@ -64,7 +64,7 @@ async function bootstrap() {
   const port = Number(process.env.PORT ?? 4100);
   await app.listen(port, host);
   console.log(
-    `🚀 QHrm Modular Monolith API (PostgreSQL RLS + Vault KMS + BullMQ) listening on http://${host}:${port} (SSO_MODE=${process.env.SSO_MODE ?? 'local'}, NODE_ENV=${process.env.NODE_ENV ?? 'development'})`,
+    `🚀 QHRM Modular Monolith API (PostgreSQL RLS + Vault KMS + BullMQ) listening on http://${host}:${port} (SSO_MODE=${process.env.SSO_MODE ?? 'local'}, NODE_ENV=${process.env.NODE_ENV ?? 'development'})`,
   );
 }
 

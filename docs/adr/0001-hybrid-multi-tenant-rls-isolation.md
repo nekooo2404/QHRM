@@ -1,6 +1,6 @@
 # 0001 — Hybrid Enterprise/LegalEntity Multi-Tenancy with PostgreSQL RLS
 
-QHrm uses a shared PostgreSQL schema with mandatory Row-Level Security (RLS) keyed by `enterprise_id`, while modeling subsidiaries and branches as `LegalEntity` records scoped inside each `Enterprise`. This supports both SaaS multi-enterprise isolation and holding-company multi-entity operations without schema-per-tenant migration overhead.
+QHRM uses a shared PostgreSQL schema with mandatory Row-Level Security (RLS) keyed by `enterprise_id`, while modeling subsidiaries and branches as `LegalEntity` records scoped inside each `Enterprise`. This supports both SaaS multi-enterprise isolation and holding-company multi-entity operations without schema-per-tenant migration overhead.
 
 ## Considered Options
 

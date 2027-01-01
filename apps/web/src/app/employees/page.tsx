@@ -33,6 +33,7 @@ import { useWorkspace } from '@/components/WorkspaceProvider';
 import { ProtectedDocumentModal } from '@/components/ProtectedDocumentModal';
 import { Employee360Panel } from '@/components/Employee360Panel';
 import { SlideOverSheet } from '@/components/SlideOverSheet';
+import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
 
@@ -271,26 +272,24 @@ export default function EmployeesPage() {
         }
       />
 
-      {/* Segmented Control */}
-      <div className="inline-flex flex-wrap rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
-        <TabBtn active={tab === 'directory'} onClick={() => setTab('directory')} icon={Users}>
-          Danh sách ({pagination.total})
-        </TabBtn>
-        <TabBtn active={tab === 'org'} onClick={() => setTab('org')} icon={Building2}>
-          Sơ đồ phòng ban ({departments.length})
-        </TabBtn>
-        <TabBtn active={tab === 'vault'} onClick={() => setTab('vault')} icon={FileLock2}>
-          Hồ sơ & Giấy tờ ({documentVault.documents.length})
-          {documentVault.complianceAlerts.length > 0 && (
-            <span
-              className="tabular-nums rounded-full px-1.5 py-0.5 text-[11px] font-semibold"
-              style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
-            >
-              {documentVault.complianceAlerts.length} thiếu
-            </span>
-          )}
-        </TabBtn>
-      </div>
+      {/* Accessible Segmented Control */}
+      <SegmentedTabs
+        ariaLabel="Chế độ xem Nhân sự"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { id: 'directory', label: 'Danh sách', count: pagination.total, icon: Users },
+          { id: 'org', label: 'Sơ đồ phòng ban', count: departments.length, icon: Building2 },
+          {
+            id: 'vault',
+            label: 'Hồ sơ & Giấy tờ',
+            count: documentVault.documents.length,
+            badge: documentVault.complianceAlerts.length > 0 ? `${documentVault.complianceAlerts.length} thiếu` : undefined,
+            badgeTone: 'warning',
+            icon: FileLock2,
+          },
+        ]}
+      />
 
       {/* Directory Filter Bar */}
       {tab === 'directory' && (
@@ -419,28 +418,42 @@ export default function EmployeesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {employees.map((emp: any) => (
+                  {employees.map((emp: any) => {
+                    const initial = String(emp.fullName ?? 'N').trim().split(' ').slice(-1)[0]?.charAt(0).toUpperCase() || 'N';
+                    return (
                     <tr
                       key={emp.id}
                       onClick={() => setDrawerEmpId(emp.id)}
-                      className="cursor-pointer border-b transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                      className="data-row cursor-pointer border-b transition-colors"
                       style={{ borderColor: 'var(--border-hairline)' }}
                     >
                       <td className="px-5 py-3.5">
-                        <div className="font-semibold" style={{ color: 'var(--accent-primary)' }}>
-                          {emp.fullName}
-                        </div>
-                        <div className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-                          {emp.employeeCode} · {emp.email}
-                        </div>
-                        {!emp.isDocCompliant && (
+                        <div className="flex items-start gap-3">
                           <span
-                            className="mt-1.5 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium"
-                            style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
+                            className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
+                            style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+                            aria-hidden="true"
                           >
-                            Thiếu {emp.missingDocCategories.length} giấy tờ
+                            {initial}
                           </span>
-                        )}
+                          <div className="min-w-0">
+                            <div className="font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                              {emp.fullName}
+                            </div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                              <span>{emp.employeeCode}</span>
+                              <span className="truncate">{emp.email}</span>
+                            </div>
+                            {!emp.isDocCompliant && (
+                              <span
+                                className="mt-1.5 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium"
+                                style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
+                              >
+                                Thiếu {emp.missingDocCategories.length} giấy tờ
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <span
@@ -501,7 +514,8 @@ export default function EmployeesPage() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -912,33 +926,6 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       </span>
       {children}
     </label>
-  );
-}
-
-function TabBtn({
-  active,
-  onClick,
-  icon: Icon,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: any;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
-      style={{
-        background: active ? 'var(--surface-elevated)' : 'transparent',
-        color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-      }}
-    >
-      <Icon className="h-4 w-4" />
-      {children}
-    </button>
   );
 }
 

@@ -1,34 +1,47 @@
-/* QHrm Design System — Apple Craft · iOS HIG · Cobalt-Alabaster
- * Calm, effortless enterprise HR surfaces: complexity stays in the backend.
+/* Hallmark · v2.0.0 · shape: Workbench · genre: modern-minimal · theme: Cobalt-Porcelain (Liquid Glass Chrome + Swiss Grid)
+ * critique: P5 H5 E5 S5 R5 V5 · grounded in qiaomu-ui-learn (Liquid Glass, Bento Grid, Source List Sidebar, Segmented Control, Command Palette)
  */
 @import "tailwindcss";
 
 :root {
   color-scheme: light;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, system-ui, sans-serif;
+  --font-sans: var(--font-be-vietnam), -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
-  --surface-canvas: #f4f6f9;
+  /* Surface hierarchy — warm porcelain canvas, crisp white cards, Liquid Glass chrome only */
+  --surface-canvas: #f6f7f9;
   --surface-elevated: #ffffff;
-  --surface-subtle: #edf0f5;
+  --surface-subtle: #eceff4;
   --surface-hover: rgba(15, 23, 42, 0.04);
-  --surface-sidebar: rgba(246, 248, 251, 0.84);
+  --surface-sidebar: rgba(248, 249, 252, 0.84);
   --surface-toolbar: rgba(255, 255, 255, 0.82);
   --surface-tabbar: rgba(255, 255, 255, 0.88);
-  --surface-scrim: rgba(15, 23, 42, 0.32);
+  --surface-scrim: rgba(15, 23, 42, 0.36);
 
+  /* Editorial split-login dark stage tokens */
+  --stage-bg: #0c1424;
+  --stage-surface: rgba(255, 255, 255, 0.055);
+  --stage-border: rgba(255, 255, 255, 0.11);
+  --stage-ink: #f8fafc;
+  --stage-ink-muted: #94a3b8;
+
+  /* High-contrast ink tokens (>= 4.5:1 on light surfaces) */
   --ink-primary: #0f172a;
   --ink-secondary: #475569;
   --ink-tertiary: #64748b;
 
+  /* Hairline structural borders */
   --border-hairline: rgba(15, 23, 42, 0.075);
   --border-strong: rgba(15, 23, 42, 0.14);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
 
-  --accent-primary: #0066cc;
-  --accent-primary-hover: #0052a3;
-  --accent-soft: rgba(0, 102, 204, 0.09);
-  --accent-ring: rgba(0, 102, 204, 0.28);
+  /* Single brand accent hue: Deep Cobalt */
+  --accent-primary: #0b57d0;
+  --accent-primary-hover: #0842a0;
+  --accent-soft: rgba(11, 87, 208, 0.09);
+  --accent-ring: rgba(11, 87, 208, 0.28);
 
+  /* Semantic status palette */
   --status-success: #15803d;
   --status-success-bg: rgba(21, 128, 61, 0.10);
   --status-warning: #b45309;
@@ -36,22 +49,40 @@
   --status-danger: #be123c;
   --status-danger-bg: rgba(190, 18, 60, 0.10);
 
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px var(--border-hairline);
-  --shadow-card-hover: 0 6px 18px -6px rgba(15, 23, 42, 0.09), 0 0 0 1px var(--border-strong);
-  --shadow-sheet: 0 24px 48px -12px rgba(15, 23, 42, 0.20), 0 0 0 1px var(--border-hairline);
-  --shadow-tabbar: 0 10px 30px -8px rgba(15, 23, 42, 0.16), 0 0 0 1px var(--border-hairline);
+  /* Concentric radius scale */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+
+  /* Emil Design Engineering motion curves */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Subtle tactile shadows */
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.035), 0 0 0 1px var(--border-hairline);
+  --shadow-card-hover: 0 8px 22px -10px rgba(15, 23, 42, 0.12), 0 0 0 1px var(--border-strong);
+  --shadow-sheet: 0 24px 52px -12px rgba(15, 23, 42, 0.22), 0 0 0 1px var(--border-hairline);
+  --shadow-tabbar: 0 12px 32px -8px rgba(15, 23, 42, 0.16), 0 0 0 1px var(--border-hairline), var(--glass-highlight);
 }
 
 .dark {
   color-scheme: dark;
   --surface-canvas: #0b0e14;
-  --surface-elevated: #141821;
-  --surface-subtle: #1c212e;
+  --surface-elevated: #131822;
+  --surface-subtle: #1b2130;
   --surface-hover: rgba(255, 255, 255, 0.05);
-  --surface-sidebar: rgba(18, 22, 30, 0.82);
-  --surface-toolbar: rgba(18, 22, 30, 0.80);
-  --surface-tabbar: rgba(20, 24, 33, 0.90);
-  --surface-scrim: rgba(0, 0, 0, 0.58);
+  --surface-sidebar: rgba(17, 22, 31, 0.84);
+  --surface-toolbar: rgba(17, 22, 31, 0.82);
+  --surface-tabbar: rgba(19, 24, 34, 0.90);
+  --surface-scrim: rgba(0, 0, 0, 0.62);
+
+  --stage-bg: #070b12;
+  --stage-surface: rgba(255, 255, 255, 0.05);
+  --stage-border: rgba(255, 255, 255, 0.10);
+  --stage-ink: #f8fafc;
+  --stage-ink-muted: #94a3b8;
 
   --ink-primary: #f1f5f9;
   --ink-secondary: #94a3b8;
@@ -59,11 +90,12 @@
 
   --border-hairline: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
+  --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 
-  --accent-primary: #3b9eff;
-  --accent-primary-hover: #60b2ff;
-  --accent-soft: rgba(59, 158, 255, 0.15);
-  --accent-ring: rgba(59, 158, 255, 0.36);
+  --accent-primary: #4ea1ff;
+  --accent-primary-hover: #74b7ff;
+  --accent-soft: rgba(78, 161, 255, 0.15);
+  --accent-ring: rgba(78, 161, 255, 0.36);
 
   --status-success: #4ade80;
   --status-success-bg: rgba(74, 222, 128, 0.14);
@@ -72,10 +104,10 @@
   --status-danger: #fb7185;
   --status-danger-bg: rgba(251, 113, 133, 0.15);
 
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 1px var(--border-hairline);
-  --shadow-card-hover: 0 10px 24px -8px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--border-strong);
-  --shadow-sheet: 0 24px 60px -12px rgba(0, 0, 0, 0.62), 0 0 0 1px var(--border-strong);
-  --shadow-tabbar: 0 12px 32px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-strong);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.30), 0 0 0 1px var(--border-hairline);
+  --shadow-card-hover: 0 12px 26px -10px rgba(0, 0, 0, 0.50), 0 0 0 1px var(--border-strong);
+  --shadow-sheet: 0 24px 60px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-strong);
+  --shadow-tabbar: 0 14px 36px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-strong), var(--glass-highlight);
 }
 
 html,
@@ -91,7 +123,6 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Theme browser chrome surfaces */
 ::selection {
   background: var(--accent-soft);
   color: var(--accent-primary);
@@ -103,13 +134,12 @@ select {
   caret-color: var(--accent-primary);
 }
 
-/* Crisp keyboard focus ring across all interactive elements */
+/* Instant keyboard focus visibility */
 :is(a, button, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
 
-/* Subtle native-feeling scrollbars */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
@@ -131,20 +161,21 @@ select {
   background-clip: content-box;
 }
 
-/* Apple typography discipline: optical sizing, zero italic display headers */
 h1,
 h2,
 h3,
 h4 {
   font-style: normal;
   font-optical-sizing: auto;
+  overflow-wrap: break-word;
+  min-width: 0;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Apple translucent chrome materials (never stacked on top of another glass layer) */
+/* Liquid Glass: reserved strictly for floating control chrome over opaque content */
 .apple-sidebar {
   background: var(--surface-sidebar);
   backdrop-filter: blur(22px) saturate(180%);
@@ -157,30 +188,28 @@ h4 {
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   border-bottom: 1px solid var(--border-hairline);
+  box-shadow: var(--glass-highlight);
 }
 
 .apple-tabbar {
   background: var(--surface-tabbar);
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
   box-shadow: var(--shadow-tabbar);
 }
 
+/* Opaque content surfaces */
 .apple-card {
   background: var(--surface-elevated);
   box-shadow: var(--shadow-card);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
 }
 
 .apple-card-interactive {
   background: var(--surface-elevated);
   box-shadow: var(--shadow-card);
-  border-radius: 16px;
-  transition: box-shadow 180ms ease, transform 120ms ease-out;
-}
-
-.apple-card-interactive:hover {
-  box-shadow: var(--shadow-card-hover);
+  border-radius: var(--radius-lg);
+  transition: box-shadow 180ms var(--ease-out), transform 140ms var(--ease-out);
 }
 
 .apple-sheet {
@@ -188,19 +217,28 @@ h4 {
   box-shadow: var(--shadow-sheet);
 }
 
-/* Unified calm form controls & buttons (ergonomic touch targets) */
+/* Subtle Swiss architectural grid pattern for the login editorial stage */
+.stage-grid {
+  background-color: var(--stage-bg);
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Unified ergonomic controls */
 .field-input {
   width: 100%;
   min-height: 42px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 0.55rem 0.85rem;
   font-size: 0.875rem;
-  line-height: 1.4;
+  line-height: 1.45;
   background: var(--surface-canvas);
   color: var(--ink-primary);
   border: 1px solid var(--border-strong);
   outline: none;
-  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+  transition: border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out), background-color 140ms var(--ease-out);
 }
 
 .field-input:focus {
@@ -221,21 +259,17 @@ h4 {
   gap: 0.45rem;
   min-height: 40px;
   padding: 0.5rem 1rem;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   font-size: 0.875rem;
   font-weight: 500;
   color: #ffffff;
   background: var(--accent-primary);
   touch-action: manipulation;
-  transition: transform 100ms ease-out, background-color 140ms ease, opacity 140ms ease;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: var(--accent-primary-hover);
+  transition: transform 150ms var(--ease-out), background-color 150ms ease, opacity 150ms ease;
 }
 
 .btn-primary:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
 .btn-primary:disabled {
@@ -250,21 +284,17 @@ h4 {
   gap: 0.45rem;
   min-height: 40px;
   padding: 0.5rem 0.9rem;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   font-size: 0.875rem;
   font-weight: 500;
   color: var(--ink-primary);
   background: var(--surface-subtle);
   touch-action: manipulation;
-  transition: transform 100ms ease-out, background-color 140ms ease, opacity 140ms ease;
-}
-
-.btn-secondary:hover:not(:disabled) {
-  background: var(--surface-hover);
+  transition: transform 150ms var(--ease-out), background-color 150ms ease, opacity 150ms ease;
 }
 
 .btn-secondary:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
 .btn-secondary:disabled {
@@ -274,25 +304,45 @@ h4 {
 
 .pressable {
   touch-action: manipulation;
-  transition: transform 100ms ease-out, background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+  transition: transform 150ms var(--ease-out), background-color 150ms ease, border-color 150ms ease, opacity 150ms ease;
 }
 
 .pressable:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
-/* Safe area padding for iOS bottom tab bar on mobile */
+/* Pointer-gated hover effects (never fire false sticky hovers on touch devices) */
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-primary-hover);
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background: var(--surface-hover);
+  }
+
+  .apple-card-interactive:hover {
+    box-shadow: var(--shadow-card-hover);
+    transform: translateY(-1px);
+  }
+
+  .data-row:hover {
+    background: var(--surface-hover);
+  }
+}
+
+/* Safe area padding for mobile floating tab bar */
 .pb-mobile-nav {
-  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(5.75rem + env(safe-area-inset-bottom, 0px));
 }
 
 @media (min-width: 1024px) {
   .pb-mobile-nav {
-    padding-bottom: 2.25rem;
+    padding-bottom: 2.5rem;
   }
 }
 
-/* Modern Web Guidance: defer validation feedback until after interaction (:user-invalid) */
+/* Deferred form validation (:user-invalid) */
 .validated-input:user-invalid {
   border-color: var(--status-danger) !important;
   background-color: var(--status-danger-bg) !important;
@@ -326,7 +376,8 @@ h4 {
 @media (prefers-reduced-motion: reduce) {
   .pressable:active,
   .btn-primary:active,
-  .btn-secondary:active {
+  .btn-secondary:active,
+  .apple-card-interactive:hover {
     transform: none;
   }
 }

@@ -35,6 +35,7 @@ import { useWorkspace } from './WorkspaceProvider';
 import { ConfirmActionDialog } from './ConfirmActionDialog';
 import { ProtectedDocumentModal } from './ProtectedDocumentModal';
 import { SlideOverSheet } from './SlideOverSheet';
+import { SegmentedTabs } from './SegmentedTabs';
 import { TableSkeleton } from './Skeletons';
 
 const DOC_LABELS: Record<HrDocumentCategory, string> = {
@@ -334,33 +335,18 @@ export function Employee360Panel({
         </div>
       </div>
 
-      {/* Sub-Tabs */}
-      <div className="inline-flex flex-wrap rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
-        {[
+      {/* Accessible 360 Sub-Tabs */}
+      <SegmentedTabs
+        ariaLabel="Chi tiết hồ sơ nhân viên"
+        value={tab}
+        onChange={setTab}
+        items={[
           { id: 'info', label: 'Thông tin & Hợp đồng', icon: Building2 },
-          { id: 'docs', label: `Giấy tờ (${data.documents.length})`, icon: FileLock2 },
+          { id: 'docs', label: 'Giấy tờ', count: data.documents.length, icon: FileLock2 },
           { id: 'attendance', label: 'Công & Phép', icon: CalendarClock },
-          { id: 'payroll', label: `Lương (${data.payslips.length})`, icon: Wallet },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id as typeof tab)}
-              className="pressable inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
-              style={{
-                background: active ? 'var(--surface-elevated)' : 'transparent',
-                color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-              }}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
+          { id: 'payroll', label: 'Lương', count: data.payslips.length, icon: Wallet },
+        ]}
+      />
 
       {tab === 'info' && (
         <div className="grid gap-4 md:grid-cols-2">

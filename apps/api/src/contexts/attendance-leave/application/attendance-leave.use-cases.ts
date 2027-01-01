@@ -315,7 +315,7 @@ export class AttendanceLeaveUseCases {
           employeeCode: emp.employeeCode,
           employeeName: `${emp.lastName} ${emp.firstName}`,
           employeeEmail: emp.email,
-          legalEntityName: le?.name ?? 'QHrm',
+          legalEntityName: le?.name ?? 'QHRM',
           period: conf.period,
           workedDays: Number(conf.workedDays),
           lateMinutes: conf.lateMinutes,

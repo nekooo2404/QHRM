@@ -19,6 +19,7 @@ import { apiRequest } from '@/lib/api';
 import { formatVnd } from '@/lib/format';
 import { useWorkspace } from '@/components/WorkspaceProvider';
 import { SlideOverSheet } from '@/components/SlideOverSheet';
+import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
 
@@ -328,32 +329,17 @@ export default function SettingsPage() {
         }
       />
 
-      {/* Segmented Tabs */}
-      <div className="inline-flex flex-wrap rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
-        {[
-          { id: 'org', label: `Công ty & Phòng ban`, icon: Building2 },
+      {/* Accessible Segmented Tabs */}
+      <SegmentedTabs
+        ariaLabel="Danh mục Cài đặt"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { id: 'org', label: 'Công ty & Phòng ban', icon: Building2 },
           { id: 'policy', label: 'Bảo hiểm & Thuế', icon: Scale },
           { id: 'system', label: 'Hệ thống & Bảo mật (IT)', icon: Shield },
-        ].map((item) => {
-          const Icon = item.icon;
-          const active = tab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id as typeof tab)}
-              className="pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
-              style={{
-                background: active ? 'var(--surface-elevated)' : 'transparent',
-                color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-              }}
-            >
-              <Icon className="h-4 w-4" />
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
+        ]}
+      />
 
       {/* TAB 1: Companies & Departments */}
       {tab === 'org' && (

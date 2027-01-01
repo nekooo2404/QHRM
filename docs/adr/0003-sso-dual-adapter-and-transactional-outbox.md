@@ -1,10 +1,10 @@
 # 0003 — Dual-Adapter SSO Integration and Transactional Outbox
 
-QHrm integrates with the Enterprise SSO control plane (`D:\hoapuiii\Code\SSO`) behind an explicit `SsoIntegrationPort` with two adapters selected by `SSO_MODE` (`live` | `local`). Outbound identity changes write to a PostgreSQL Transactional Outbox in the same transaction as employee mutations, and inbound sync uses version-guarded last-write-wins (`sourceVersion`) through a single `IdentityLifecycle` module.
+QHRM integrates with the Enterprise SSO control plane (`D:\hoapuiii\Code\SSO`) behind an explicit `SsoIntegrationPort` with two adapters selected by `SSO_MODE` (`live` | `local`). Outbound identity changes write to a PostgreSQL Transactional Outbox in the same transaction as employee mutations, and inbound sync uses version-guarded last-write-wins (`sourceVersion`) through a single `IdentityLifecycle` module.
 
 ## Considered Options
 
-- **Direct synchronous HTTP calls to SSO on employee save**: rejected because SSO downtime or `429 Too Many Requests` throttling would break HR operations or leave QHrm and SSO inconsistent.
+- **Direct synchronous HTTP calls to SSO on employee save**: rejected because SSO downtime or `429 Too Many Requests` throttling would break HR operations or leave QHRM and SSO inconsistent.
 - **Live Keycloak/Vault required for local development**: rejected because it slows TDD and local UI iteration.
 
 ## Consequences

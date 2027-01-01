@@ -27,6 +27,7 @@ import { ROLE_LABELS } from '@/lib/format';
 import { useWorkspace } from './WorkspaceProvider';
 import { GuidedAccessModal } from './GuidedAccessModal';
 import { CommandPalette } from './CommandPalette';
+import { QHRMLogo } from './QHRMLogo';
 
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -66,7 +67,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Render clean full-screen layout on /login without sidebar/toolbar
   if (pathname === '/login') {
     return <>{children}</>;
   }
@@ -74,13 +74,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   if (sessionLoading || (authMode === 'oidc' && !authenticated)) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 text-sm" style={{ color: 'var(--ink-secondary)' }}>
-        <div
-          className="flex h-11 w-11 items-center justify-center rounded-2xl text-base font-bold text-white"
-          style={{ background: 'var(--accent-primary)' }}
-        >
-          Q
-        </div>
-        <p>Đang kết nối không gian làm việc...</p>
+        <QHRMLogo size="lg" showWordmark={false} />
+        <p>Đang mở không gian làm việc QHRM...</p>
       </div>
     );
   }
@@ -89,22 +84,21 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const isEmployeeOnly = bootstrap?.actor.role === 'EMPLOYEE';
 
   const personalNav = [
-    { href: '/ess', label: t('ess'), shortLabel: 'Cá nhân', icon: UserCircle, locked: false },
+    { href: '/ess', label: t('ess'), icon: UserCircle, locked: false },
   ];
 
   const managementNav = [
-    { href: '/', label: t('dashboard'), shortLabel: 'Tổng quan', icon: LayoutDashboard, locked: false },
+    { href: '/', label: t('dashboard'), icon: LayoutDashboard, locked: false },
     ...(!isEmployeeOnly
       ? [
-          { href: '/employees', label: t('employees'), shortLabel: 'Nhân sự', icon: Users, locked: false },
-          { href: '/attendance', label: t('attendance'), shortLabel: 'Công', icon: CalendarClock, locked: false },
-          { href: '/payroll', label: t('payroll'), shortLabel: 'Lương', icon: Wallet, locked: payrollLocked },
-          { href: '/settings', label: t('settings'), shortLabel: 'Cài đặt', icon: Settings, locked: false },
+          { href: '/employees', label: t('employees'), icon: Users, locked: false },
+          { href: '/attendance', label: t('attendance'), icon: CalendarClock, locked: false },
+          { href: '/payroll', label: t('payroll'), icon: Wallet, locked: payrollLocked },
+          { href: '/settings', label: t('settings'), icon: Settings, locked: false },
         ]
       : []),
   ];
 
-  // iOS HIG mobile bottom tabs: maximum 5 tabs, crisp icons + short labels
   const mobileTabs = isEmployeeOnly
     ? [
         { href: '/ess', label: 'Cá nhân', icon: UserCircle, locked: false },
@@ -138,32 +132,19 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen">
-      {/* Desktop macOS Source List Translucent Sidebar */}
+      {/* Desktop macOS Source List Liquid Glass Sidebar */}
       <aside className="apple-sidebar no-print sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between p-4 lg:flex">
         <div className="space-y-5">
-          {/* Brand */}
           <div className="px-2 pt-1">
-            <Link href={isEmployeeOnly ? '/ess' : '/'} className="flex items-center gap-2.5">
-              <span
-                className="flex h-8 w-8 items-center justify-center rounded-xl text-sm font-bold text-white shadow-sm"
-                style={{ background: 'var(--accent-primary)' }}
-              >
-                Q
-              </span>
-              <div className="min-w-0">
-                <div className="text-base font-semibold leading-tight tracking-[-0.02em]">QHrm</div>
-                <div className="truncate text-xs" style={{ color: 'var(--ink-tertiary)' }}>
-                  {bootstrap?.enterprise.name ?? 'Quản trị Nhân sự'}
-                </div>
-              </div>
+            <Link href={isEmployeeOnly ? '/ess' : '/'}>
+              <QHRMLogo size="sm" subtitle={bootstrap?.enterprise.name ?? 'Quản trị Nhân sự'} />
             </Link>
           </div>
 
-          {/* Quick Search Trigger */}
           <button
             type="button"
             onClick={() => setCmdOpen(true)}
-            className="pressable flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs"
+            className="pressable flex min-h-[40px] w-full items-center justify-between rounded-xl px-3 py-2 text-xs"
             style={{
               background: 'var(--surface-elevated)',
               boxShadow: 'var(--shadow-card)',
@@ -182,7 +163,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             </kbd>
           </button>
 
-          {/* Navigation Groups */}
           <nav className="space-y-5" aria-label="Điều hướng chính">
             {isEmployeeOnly ? (
               <NavSection
@@ -210,7 +190,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           </nav>
         </div>
 
-        {/* Calm Account & Portal Footer */}
         <div className="space-y-2.5 border-t pt-4" style={{ borderColor: 'var(--border-hairline)' }}>
           {bootstrap && (
             <div className="flex items-center gap-2.5 rounded-xl px-2 py-1.5">
@@ -221,7 +200,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                 {actorInitial}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium leading-tight">
+                <div className="truncate text-sm font-semibold leading-tight">
                   {bootstrap.actor.displayName}
                 </div>
                 <div className="truncate text-xs" style={{ color: 'var(--ink-tertiary)' }}>
@@ -236,7 +215,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               href={bootstrap.ssoWorkspaceHubUrl}
               target="_blank"
               rel="noreferrer"
-              className="pressable flex items-center justify-between rounded-xl px-3 py-2 text-xs font-medium"
+              className="pressable flex min-h-[38px] items-center justify-between rounded-xl px-3 py-2 text-xs font-medium"
               style={{ background: 'var(--surface-elevated)', boxShadow: 'var(--shadow-card)' }}
             >
               <span>{t('ssoHub')}</span>
@@ -250,20 +229,10 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="apple-toolbar no-print sticky top-0 z-30 flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
-            {/* Mobile Brand Mark */}
-            <Link href={isEmployeeOnly ? '/ess' : '/'} className="flex items-center gap-2 lg:hidden">
-              <span
-                className="flex h-8 w-8 items-center justify-center rounded-xl text-xs font-bold text-white"
-                style={{ background: 'var(--accent-primary)' }}
-              >
-                Q
-              </span>
-              <span className="truncate text-sm font-semibold">
-                {bootstrap?.enterprise.name ?? 'QHrm'}
-              </span>
+            <Link href={isEmployeeOnly ? '/ess' : '/'} className="lg:hidden">
+              <QHRMLogo size="sm" />
             </Link>
 
-            {/* Legal Entity Selector — shown only when multiple companies exist */}
             {bootstrap && bootstrap.legalEntities.length > 1 ? (
               <div className="hidden items-center gap-2 sm:flex">
                 <Building2 className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
@@ -294,14 +263,13 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               <div className="hidden items-center gap-2 lg:flex">
                 <Building2 className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
                 <span className="text-sm font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                  {bootstrap?.legalEntities[0]?.name ?? bootstrap?.enterprise.name ?? 'QHrm'}
+                  {bootstrap?.legalEntities[0]?.name ?? bootstrap?.enterprise.name ?? 'QHRM'}
                 </span>
               </div>
             )}
           </div>
 
           <div className="flex items-center gap-2">
-            {/* Mobile Quick Search Button */}
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
@@ -376,7 +344,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         </main>
       </div>
 
-      {/* Mobile iOS HIG Floating Translucent Bottom Tab Bar */}
+      {/* Mobile iOS Liquid Glass Floating Bottom Tab Bar */}
       <nav
         aria-label="Điều hướng di động"
         className="apple-tabbar no-print fixed bottom-3 left-3 right-3 z-40 flex items-center justify-around rounded-2xl px-1.5 py-1.5 lg:hidden"

@@ -22,7 +22,7 @@ function safeEqualString(a: string, b: string): boolean {
 }
 
 /**
- * Computes QHrm standard HMAC-SHA256 webhook signature over `${timestamp}.${rawBody}`.
+ * Computes QHRM standard HMAC-SHA256 webhook signature over `${timestamp}.${rawBody}`.
  */
 export function computeEmailWebhookSignature(
   rawBody: string | Buffer,
@@ -37,7 +37,7 @@ export function computeEmailWebhookSignature(
  * Verifies inbound Email Delivery/Bounce Webhooks cryptographically with replay protection:
  * 1. Resend / Svix format: `svix-id`, `svix-timestamp`, `svix-signature` (`v1,<base64>`)
  *    signed with `HMAC-SHA256(base64_decode(secret_without_whsec_), "${svix_id}.${svix_timestamp}.${rawBody}")`.
- * 2. Standard QHrm HMAC format: `x-webhook-timestamp`, `x-webhook-signature` (`sha256=<hex>`)
+ * 2. Standard QHRM HMAC format: `x-webhook-timestamp`, `x-webhook-signature` (`sha256=<hex>`)
  *    signed with `HMAC-SHA256(secret, "${timestamp}.${rawBody}")`.
  */
 export function verifyEmailWebhookSignature(params: {
@@ -90,7 +90,7 @@ export function verifyEmailWebhookSignature(params: {
     return { valid: false, reason: 'Chữ ký Svix/Resend webhook không hợp lệ.' };
   }
 
-  // Path 2: Standard QHrm HMAC-SHA256 webhook
+  // Path 2: Standard QHRM HMAC-SHA256 webhook
   const tsHeader = headerStr(headers['x-webhook-timestamp']);
   const sigHeader = headerStr(headers['x-webhook-signature']);
   if (!tsHeader || !sigHeader) {

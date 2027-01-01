@@ -1,5 +1,5 @@
 # HashiCorp Vault 1.18 Production Configuration (Raft Integrated Storage)
-# Used by QHrm on 192.168.1.101 for per-Enterprise AES-256-GCM encryption keys & SSO HMAC secrets.
+# Used by QHRM on 192.168.1.101 for per-Enterprise AES-256-GCM encryption keys & SSO HMAC secrets.
 # Bound strictly to internal Docker bridge & 127.0.0.1:8209 on host.
 
 ui = false

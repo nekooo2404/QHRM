@@ -25,6 +25,7 @@ import { apiRequest } from '@/lib/api';
 import { useWorkspace } from '@/components/WorkspaceProvider';
 import { ConfirmActionDialog } from '@/components/ConfirmActionDialog';
 import { SlideOverSheet } from '@/components/SlideOverSheet';
+import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
 
@@ -314,26 +315,23 @@ export default function AttendancePage() {
         }
       />
 
-      {/* Segmented Tabs */}
-      <div className="inline-flex flex-wrap rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
-        <TabBtn active={tab === 'daily'} onClick={() => setTab('daily')} icon={Clock}>
-          Hằng ngày & Duyệt đơn
-          {pendingApprovals.length > 0 && (
-            <span
-              className="tabular-nums rounded-full px-1.5 py-0.5 text-[11px] font-semibold"
-              style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
-            >
-              {pendingApprovals.length}
-            </span>
-          )}
-        </TabBtn>
-        <TabBtn active={tab === 'periods'} onClick={() => setTab('periods')} icon={Lock}>
-          Chốt công tháng ({periods.length})
-        </TabBtn>
-        <TabBtn active={tab === 'shifts'} onClick={() => setTab('shifts')} icon={SlidersHorizontal}>
-          Ca làm việc
-        </TabBtn>
-      </div>
+      {/* Accessible Segmented Tabs */}
+      <SegmentedTabs
+        ariaLabel="Chế độ xem Chấm công"
+        value={tab}
+        onChange={setTab}
+        items={[
+          {
+            id: 'daily',
+            label: 'Hằng ngày & Duyệt đơn',
+            badge: pendingApprovals.length > 0 ? String(pendingApprovals.length) : undefined,
+            badgeTone: 'warning',
+            icon: Clock,
+          },
+          { id: 'periods', label: 'Chốt công tháng', count: periods.length, icon: Lock },
+          { id: 'shifts', label: 'Ca làm việc', icon: SlidersHorizontal },
+        ]}
+      />
 
       {/* TAB 1: Daily Operations & Approvals */}
       {tab === 'daily' && (
@@ -952,33 +950,6 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       </span>
       {children}
     </label>
-  );
-}
-
-function TabBtn({
-  active,
-  onClick,
-  icon: Icon,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: any;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
-      style={{
-        background: active ? 'var(--surface-elevated)' : 'transparent',
-        color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-      }}
-    >
-      <Icon className="h-4 w-4" />
-      {children}
-    </button>
   );
 }
 

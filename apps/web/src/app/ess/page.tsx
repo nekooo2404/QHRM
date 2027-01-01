@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -29,9 +29,9 @@ export default function EssPage() {
   const queryClient = useQueryClient();
 
   const todayIso = new Date().toISOString().slice(0, 10);
+  const [now, setNow] = useState(() => new Date());
   const [selectedSlip, setSelectedSlip] = useState<any>(null);
 
-  // Clean slide-over sheets instead of always-open forms
   const [requestSheetOpen, setRequestSheetOpen] = useState(false);
   const [claimSheetOpen, setClaimSheetOpen] = useState(false);
   const [busyCheck, setBusyCheck] = useState(false);
@@ -44,6 +44,11 @@ export default function EssPage() {
 
   const [claimDate, setClaimDate] = useState(todayIso);
   const [claimReason, setClaimReason] = useState('');
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const { data: attendance, isLoading } = useQuery({
     queryKey: ['ess-attendance', apiCtx.actorEmail],
@@ -68,6 +73,18 @@ export default function EssPage() {
 
   const hasCheckedIn = Boolean(myToday?.checkInTime);
   const hasCheckedOut = Boolean(myToday?.checkOutTime);
+
+  const liveClock = new Intl.DateTimeFormat('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+  const liveDate = new Intl.DateTimeFormat('vi-VN', {
+    weekday: 'long',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).format(now);
 
   async function handleCheck(mode: 'IN' | 'OUT') {
     setBusyCheck(true);
@@ -142,7 +159,7 @@ export default function EssPage() {
     <div className="space-y-6">
       <PageHeader
         title={`${getGreetingByTime()}, ${firstName}`}
-        description="Chấm công hằng ngày, gửi đơn nghỉ phép và xem phiếu lương cá nhân của bạn."
+        description="Chấm công hằng ngày, gửi đơn nghỉ phép và xem phiếu lương cá nhân trên QHRM."
         actions={
           <button type="button" onClick={() => setRequestSheetOpen(true)} className="btn-primary">
             <CalendarPlus className="h-4 w-4" />
@@ -151,16 +168,23 @@ export default function EssPage() {
         }
       />
 
-      {/* Top 2 Hero Cards: Today's Attendance & Leave Balance */}
-      <div className="grid gap-4 md:grid-cols-2">
-        {/* Check-in / Check-out Card */}
-        <section className="apple-card flex flex-col justify-between gap-5 p-6">
-          <div>
-            <div className="flex items-center justify-between gap-2">
+      {/* Asymmetric Bento Row: Span-7 Live Attendance Hero + Span-5 Leave Balance */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        <section className="apple-card flex flex-col justify-between gap-5 p-6 lg:col-span-7">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <Clock className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
                 Chấm công hôm nay
               </div>
+              <p className="mt-1 text-xs capitalize" style={{ color: 'var(--ink-tertiary)' }}>
+                {liveDate}
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="tabular-nums text-2xl font-bold tracking-[-0.03em]">
+                {liveClock}
+              </span>
               <span
                 className="rounded-full px-2.5 py-1 text-xs font-medium"
                 style={{
@@ -176,29 +200,29 @@ export default function EssPage() {
                       : 'var(--ink-secondary)',
                 }}
               >
-                {hasCheckedOut ? 'Đã hoàn thành ca' : hasCheckedIn ? 'Đang trong ca làm' : 'Chưa chấm công'}
+                {hasCheckedOut ? 'Đã hoàn thành ca' : hasCheckedIn ? 'Đang trong ca' : 'Chưa chấm công'}
               </span>
             </div>
+          </div>
 
-            <div className="mt-4 grid grid-cols-3 gap-2.5 text-center">
-              <div className="rounded-xl p-3" style={{ background: 'var(--surface-canvas)' }}>
-                <p className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>Giờ vào</p>
-                <p className="tabular-nums mt-1 text-base font-semibold">
-                  {myToday?.checkInTime ?? '--:--'}
-                </p>
-              </div>
-              <div className="rounded-xl p-3" style={{ background: 'var(--surface-canvas)' }}>
-                <p className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>Giờ ra</p>
-                <p className="tabular-nums mt-1 text-base font-semibold">
-                  {myToday?.checkOutTime ?? '--:--'}
-                </p>
-              </div>
-              <div className="rounded-xl p-3" style={{ background: 'var(--surface-canvas)' }}>
-                <p className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>Số giờ</p>
-                <p className="tabular-nums mt-1 text-base font-semibold" style={{ color: 'var(--accent-primary)' }}>
-                  {myToday?.workedHours ?? 0}h
-                </p>
-              </div>
+          <div className="grid grid-cols-3 gap-2.5 text-center">
+            <div className="rounded-xl p-3.5" style={{ background: 'var(--surface-canvas)' }}>
+              <p className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>Giờ vào</p>
+              <p className="tabular-nums mt-1 text-lg font-semibold">
+                {myToday?.checkInTime ?? '--:--'}
+              </p>
+            </div>
+            <div className="rounded-xl p-3.5" style={{ background: 'var(--surface-canvas)' }}>
+              <p className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>Giờ ra</p>
+              <p className="tabular-nums mt-1 text-lg font-semibold">
+                {myToday?.checkOutTime ?? '--:--'}
+              </p>
+            </div>
+            <div className="rounded-xl p-3.5" style={{ background: 'var(--surface-canvas)' }}>
+              <p className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>Số giờ</p>
+              <p className="tabular-nums mt-1 text-lg font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                {myToday?.workedHours ?? 0}h
+              </p>
             </div>
           </div>
 
@@ -207,7 +231,7 @@ export default function EssPage() {
               type="button"
               disabled={busyCheck}
               onClick={() => handleCheck('IN')}
-              className={hasCheckedIn ? 'btn-secondary flex-1' : 'btn-primary flex-1'}
+              className={hasCheckedIn ? 'btn-secondary flex-1 min-h-[44px]' : 'btn-primary flex-1 min-h-[44px]'}
             >
               <LogIn className="h-4 w-4" />
               Chấm công vào
@@ -216,7 +240,7 @@ export default function EssPage() {
               type="button"
               disabled={busyCheck}
               onClick={() => handleCheck('OUT')}
-              className={hasCheckedIn && !hasCheckedOut ? 'btn-primary flex-1' : 'btn-secondary flex-1'}
+              className={hasCheckedIn && !hasCheckedOut ? 'btn-primary flex-1 min-h-[44px]' : 'btn-secondary flex-1 min-h-[44px]'}
             >
               <LogOut className="h-4 w-4" />
               Chấm công ra
@@ -224,8 +248,7 @@ export default function EssPage() {
           </div>
         </section>
 
-        {/* Leave Balance Card */}
-        <section className="apple-card flex flex-col justify-between gap-4 p-6">
+        <section className="apple-card flex flex-col justify-between gap-4 p-6 lg:col-span-5">
           <div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold">Ngày phép năm còn lại</span>
@@ -235,7 +258,7 @@ export default function EssPage() {
             </div>
 
             <div className="mt-3 flex items-baseline gap-2">
-              <span className="tabular-nums text-4xl font-semibold tracking-[-0.03em]" style={{ color: 'var(--accent-primary)' }}>
+              <span className="tabular-nums text-4xl font-bold tracking-[-0.03em]" style={{ color: 'var(--accent-primary)' }}>
                 {remaining}
               </span>
               <span className="text-sm" style={{ color: 'var(--ink-secondary)' }}>
@@ -243,19 +266,24 @@ export default function EssPage() {
               </span>
             </div>
 
-            {/* Clean Progress Bar */}
-            <div className="mt-3 h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--surface-subtle)' }}>
+            <div className="mt-3.5 h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--surface-subtle)' }}>
               <div
-                className="h-full rounded-full transition-all duration-300"
+                className="h-full rounded-full"
                 style={{ width: `${leavePct}%`, background: 'var(--accent-primary)' }}
               />
             </div>
 
-            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-              <span>Đã dùng: <strong>{usedDays}</strong> ngày</span>
-              <span>Đang chờ duyệt: <strong>{pendingDays}</strong> ngày</span>
+            <div className="mt-4 flex flex-wrap gap-2 text-xs tabular-nums">
+              <span className="rounded-lg px-2.5 py-1" style={{ background: 'var(--surface-canvas)', color: 'var(--ink-secondary)' }}>
+                Đã dùng: <strong style={{ color: 'var(--ink-primary)' }}>{usedDays}</strong>
+              </span>
+              <span className="rounded-lg px-2.5 py-1" style={{ background: 'var(--surface-canvas)', color: 'var(--ink-secondary)' }}>
+                Chờ duyệt: <strong style={{ color: 'var(--ink-primary)' }}>{pendingDays}</strong>
+              </span>
               {(myBalance?.seniorityDays ?? 0) > 0 && (
-                <span>Thâm niên: <strong>+{myBalance.seniorityDays}</strong> ngày</span>
+                <span className="rounded-lg px-2.5 py-1" style={{ background: 'var(--surface-canvas)', color: 'var(--ink-secondary)' }}>
+                  Thâm niên: <strong style={{ color: 'var(--ink-primary)' }}>+{myBalance.seniorityDays}</strong>
+                </span>
               )}
             </div>
           </div>
@@ -266,10 +294,10 @@ export default function EssPage() {
               setReqType('LEAVE');
               setRequestSheetOpen(true);
             }}
-            className="btn-secondary w-full"
+            className="btn-secondary min-h-[44px] w-full"
           >
             <CalendarPlus className="h-4 w-4" />
-            Xin nghỉ phép / Đăng ký tăng ca
+            Xin nghỉ phép / Tăng ca
           </button>
         </section>
       </div>
@@ -277,15 +305,21 @@ export default function EssPage() {
       {/* Monthly Attendance Confirmation Banner */}
       {myConfirmation && (
         <section className="apple-card flex flex-wrap items-center justify-between gap-4 p-6">
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <h2 className="text-base font-semibold">
               Xác nhận công tháng {myConfirmation.period}
             </h2>
-            <p className="text-sm tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-              Công ghi nhận: <strong style={{ color: 'var(--ink-primary)' }}>{myConfirmation.workedDays} ngày</strong> · Đi muộn:{' '}
-              <strong style={{ color: 'var(--ink-primary)' }}>{myConfirmation.lateMinutes} phút</strong> · Tăng ca:{' '}
-              <strong style={{ color: 'var(--ink-primary)' }}>{myConfirmation.otHours} giờ</strong>
-            </p>
+            <div className="flex flex-wrap gap-2 text-xs tabular-nums">
+              <span className="rounded-lg px-2.5 py-1" style={{ background: 'var(--surface-canvas)', color: 'var(--ink-secondary)' }}>
+                Công ghi nhận: <strong style={{ color: 'var(--ink-primary)' }}>{myConfirmation.workedDays} ngày</strong>
+              </span>
+              <span className="rounded-lg px-2.5 py-1" style={{ background: 'var(--surface-canvas)', color: 'var(--ink-secondary)' }}>
+                Đi muộn: <strong style={{ color: 'var(--ink-primary)' }}>{myConfirmation.lateMinutes} phút</strong>
+              </span>
+              <span className="rounded-lg px-2.5 py-1" style={{ background: 'var(--surface-canvas)', color: 'var(--ink-secondary)' }}>
+                Tăng ca: <strong style={{ color: 'var(--ink-primary)' }}>{myConfirmation.otHours} giờ</strong>
+              </span>
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             {myConfirmation.status === 'CONFIRMED' ? (
@@ -352,7 +386,7 @@ export default function EssPage() {
                   <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>{slip.legalEntityName}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="tabular-nums mr-2 text-base font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                  <span className="tabular-nums mr-2 text-base font-bold" style={{ color: 'var(--accent-primary)' }}>
                     {formatVnd(slip.netPayVnd)}
                   </span>
                   <button
@@ -392,7 +426,7 @@ export default function EssPage() {
         </div>
       </section>
 
-      {/* Slide-Over Sheet: Submit Leave / OT / Early-Late Request */}
+      {/* Slide-Over Sheet: Submit Request */}
       <SlideOverSheet
         open={requestSheetOpen}
         title="Gửi đơn mới"
@@ -478,7 +512,7 @@ export default function EssPage() {
         </form>
       </SlideOverSheet>
 
-      {/* Slide-Over Sheet: Report Attendance Discrepancy */}
+      {/* Slide-Over Sheet: Claim */}
       <SlideOverSheet
         open={claimSheetOpen}
         title="Báo sai công"
@@ -515,7 +549,7 @@ export default function EssPage() {
               required
               value={claimReason}
               onChange={(e) => setClaimReason(e.target.value)}
-              placeholder="Ví dụ: Ngày 15 mình có đi gặp khách hàng nên quên chấm công ra lúc 17:30..."
+              placeholder="Ví dụ: Ngày 15 mình đi gặp khách hàng nên quên chấm công ra lúc 17:30..."
               className="field-input"
             />
           </label>
