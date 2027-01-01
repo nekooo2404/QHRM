@@ -6,7 +6,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   Calculator,
-  CheckCircle2,
+  Check,
+  ChevronDown,
   Download,
   ExternalLink,
   FileSpreadsheet,
@@ -36,13 +37,22 @@ import { PAYROLL_STATUS_LABELS, formatVnd } from '@/lib/format';
 import { useWorkspace } from '@/components/WorkspaceProvider';
 import { PayslipSheet, type PayslipViewItem } from '@/components/PayslipSheet';
 import { ConfirmActionDialog } from '@/components/ConfirmActionDialog';
+import { SlideOverSheet } from '@/components/SlideOverSheet';
+import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
 
 const NEXT_STEP: Partial<Record<PayrollRunStatus, { target: PayrollRunStatus; label: string }>> = {
-  CALCULATED: { target: 'REVIEWED', label: 'Xác nhận kiểm soát (REVIEWED)' },
-  REVIEWED: { target: 'APPROVED', label: 'Phê duyệt bảng lương (APPROVED)' },
-  APPROVED: { target: 'LOCKED', label: 'Chốt bất biến & Phát hành (LOCKED)' },
+  CALCULATED: { target: 'REVIEWED', label: 'Xác nhận đã kiểm tra' },
+  REVIEWED: { target: 'APPROVED', label: 'Phê duyệt bảng lương' },
+  APPROVED: { target: 'LOCKED', label: 'Chốt bảng lương' },
 };
+
+const WORKFLOW_STEPS: Array<{ status: PayrollRunStatus; label: string }> = [
+  { status: 'CALCULATED', label: '1. Đã tính' },
+  { status: 'REVIEWED', label: '2. Kiểm tra' },
+  { status: 'APPROVED', label: '3. Phê duyệt' },
+  { status: 'LOCKED', label: '4. Đã chốt' },
+];
 
 const ADJUSTMENT_LABELS: Record<PayrollAdjustmentType, string> = {
   BONUS: 'Thưởng KPI / Dự án',
@@ -50,6 +60,12 @@ const ADJUSTMENT_LABELS: Record<PayrollAdjustmentType, string> = {
   RETRO_PAY: 'Truy lĩnh kỳ trước',
   ADVANCE_RECOVERY: 'Thu hồi tạm ứng',
   DEDUCTION: 'Khấu trừ khác',
+};
+
+const ADJ_STATUS_LABELS: Record<string, string> = {
+  PENDING: 'Chờ áp dụng',
+  APPLIED: 'Đã tính vào lương',
+  CANCELLED: 'Đã hủy',
 };
 
 export default function PayrollPage() {
@@ -60,6 +76,12 @@ export default function PayrollPage() {
   const [tab, setTab] = useState<'runs' | 'adjustments' | 'settlement'>('runs');
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [activePayslip, setActivePayslip] = useState<PayslipViewItem | null>(null);
+
+  // Slide-over sheets
+  const [calcSheetOpen, setCalcSheetOpen] = useState(false);
+  const [adjSheetOpen, setAdjSheetOpen] = useState(false);
+  const [pwdSheetOpen, setPwdSheetOpen] = useState(false);
+  const [showEmailPreview, setShowEmailPreview] = useState(false);
 
   // Calculate new run controls
   const [calcLeId, setCalcLeId] = useState('');
@@ -105,7 +127,7 @@ export default function PayrollPage() {
 
   const { data: empListForAdj } = useQuery({
     queryKey: ['payroll-adj-employees', adjForm.legalEntityId || legalEntities[0]?.id, apiCtx.actorEmail],
-    enabled: tab === 'adjustments' && Boolean(adjForm.legalEntityId || legalEntities[0]?.id),
+    enabled: adjSheetOpen && Boolean(adjForm.legalEntityId || legalEntities[0]?.id),
     queryFn: () =>
       apiRequest<{ employees: any[] }>(
         `/api/v1/core-hr/employees?page=1&pageSize=100&status=ACTIVE&legalEntityId=${adjForm.legalEntityId || legalEntities[0]?.id}`,
@@ -148,7 +170,7 @@ export default function PayrollPage() {
   if (error) {
     return (
       <div className="apple-card p-6 text-sm" style={{ color: 'var(--ink-secondary)' }}>
-        Phân hệ Bảng lương yêu cầu quyền <strong>PAYROLL_ADMIN / TENANT_ADMIN</strong> và gói dịch vụ đã bật module <strong>PAYROLL</strong>.
+        Bạn chưa có quyền truy cập mục Tiền lương. Hãy liên hệ quản trị viên để được cấp quyền.
       </div>
     );
   }
@@ -157,6 +179,10 @@ export default function PayrollPage() {
   const adjustments = adjustmentsData ?? [];
   const adjEmployees = empListForAdj?.employees ?? [];
   const nextStep = selectedRun ? NEXT_STEP[selectedRun.status as PayrollRunStatus] : undefined;
+
+  const currentStepIdx = selectedRun
+    ? WORKFLOW_STEPS.findIndex((s) => s.status === selectedRun.status)
+    : -1;
 
   async function handleCalculateRun(e: React.FormEvent) {
     e.preventDefault();
@@ -173,8 +199,10 @@ export default function PayrollPage() {
           runType: calcType,
         }),
       });
-      toast.success(`Đã tính xong kỳ lương T${calcMonth}/${calcYear} (${calcMode} · ${calcType}).`);
+      toast.success(`Đã tính xong bảng lương tháng ${calcMonth}/${calcYear}.`);
       setSelectedRunId(created.id);
+      setCalcSheetOpen(false);
+      setTab('runs');
       await queryClient.invalidateQueries({ queryKey: ['payroll-runs'] });
       await queryClient.invalidateQueries({ queryKey: ['payroll-adjustments'] });
     } catch (err) {
@@ -187,7 +215,7 @@ export default function PayrollPage() {
       const recalculated = await apiRequest<any>(`/api/v1/payroll/runs/${runId}/recalculate`, apiCtx, {
         method: 'POST',
       });
-      toast.success('Đã tính lại kỳ lương với dữ liệu công & khoản điều chỉnh mới nhất.');
+      toast.success('Đã cập nhật lại số liệu lương theo công và khoản thưởng mới nhất.');
       setSelectedRunId(recalculated.id);
       await queryClient.invalidateQueries({ queryKey: ['payroll-runs'] });
       await queryClient.invalidateQueries({ queryKey: ['payroll-slips'] });
@@ -202,7 +230,7 @@ export default function PayrollPage() {
     const targetLe = adjForm.legalEntityId || legalEntities[0]?.id || '';
     const targetEmp = adjForm.employeeId || adjEmployees[0]?.id || '';
     if (!targetLe || !targetEmp) {
-      toast.error('Vui lòng chọn Pháp nhân và Nhân sự.');
+      toast.error('Vui lòng chọn đơn vị và nhân viên.');
       return;
     }
     try {
@@ -217,8 +245,9 @@ export default function PayrollPage() {
           amountVnd: Number(adjForm.amountVnd),
         }),
       });
-      toast.success('Đã thêm khoản điều chỉnh lương (PENDING). Sẽ tự động cộng/trừ khi Tính/Tính lại kỳ lương.');
+      toast.success('Đã thêm khoản thưởng / khấu trừ. Hệ thống sẽ tự động cộng trừ khi tính lương.');
       setAdjForm({ ...adjForm, amountVnd: 0, reason: '' });
+      setAdjSheetOpen(false);
       await queryClient.invalidateQueries({ queryKey: ['payroll-adjustments'] });
     } catch (err) {
       handleApiError(err);
@@ -228,7 +257,7 @@ export default function PayrollPage() {
   async function handleCancelAdjustment(id: string) {
     try {
       await apiRequest(`/api/v1/payroll/adjustments/${id}`, apiCtx, { method: 'DELETE' });
-      toast.success('Đã hủy khoản điều chỉnh lương.');
+      toast.success('Đã hủy khoản điều chỉnh.');
       await queryClient.invalidateQueries({ queryKey: ['payroll-adjustments'] });
     } catch (err) {
       handleApiError(err);
@@ -241,7 +270,7 @@ export default function PayrollPage() {
         method: 'POST',
         body: JSON.stringify({ targetStatus }),
       });
-      toast.success(`Đã chuyển trạng thái kỳ lương sang ${targetStatus}.`);
+      toast.success(`Đã chuyển trạng thái sang "${PAYROLL_STATUS_LABELS[targetStatus] ?? targetStatus}".`);
       setConfirmLockRunId(null);
       await queryClient.invalidateQueries({ queryKey: ['payroll-runs'] });
       await queryClient.invalidateQueries({ queryKey: ['payroll-slips'] });
@@ -261,7 +290,8 @@ export default function PayrollPage() {
           customHint: customHint.trim() || undefined,
         }),
       });
-      toast.success('Đã lưu quy tắc mật khẩu PDF phiếu lương.');
+      toast.success('Đã lưu cài đặt mật khẩu mở file PDF phiếu lương.');
+      setPwdSheetOpen(false);
       await queryClient.invalidateQueries({ queryKey: ['payroll-runs'] });
     } catch (err) {
       handleApiError(err);
@@ -270,14 +300,12 @@ export default function PayrollPage() {
 
   async function handleSendPayslipEmails(runId: string) {
     try {
-      const res = await apiRequest<{ queuedCount: number; queueMode: string }>(
+      const res = await apiRequest<{ queuedCount: number }>(
         `/api/v1/payroll/runs/${runId}/send-payslip-emails`,
         apiCtx,
         { method: 'POST' },
       );
-      toast.success(
-        `Đã đẩy ${res.queuedCount} email kèm PDF tiếng Việt mã hóa mật khẩu vào hàng đợi nền (${res.queueMode}).`,
-      );
+      toast.success(`Đang gửi phiếu lương PDF bảo mật tới ${res.queuedCount} nhân viên.`);
       setConfirmSendEmailRunId(null);
       await queryClient.invalidateQueries({ queryKey: ['payroll-runs'] });
     } catch (err) {
@@ -287,307 +315,505 @@ export default function PayrollPage() {
 
   return (
     <div className="space-y-6">
-      {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
-          <button
-            type="button"
-            onClick={() => setTab('runs')}
-            className="pressable rounded-lg px-3.5 py-1.5 text-sm font-medium"
-            style={{
-              background: tab === 'runs' ? 'var(--surface-elevated)' : 'transparent',
-              color: tab === 'runs' ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-            }}
-          >
-            Kỳ lương & Tháng 13 ({runs.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('adjustments')}
-            className="pressable inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
-            style={{
-              background: tab === 'adjustments' ? 'var(--surface-elevated)' : 'transparent',
-              color: tab === 'adjustments' ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-            }}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" /> Điều chỉnh Lương (Thưởng / Khấu trừ)
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('settlement')}
-            className="pressable rounded-lg px-3.5 py-1.5 text-sm font-medium"
-            style={{
-              background: tab === 'settlement' ? 'var(--surface-elevated)' : 'transparent',
-              color: tab === 'settlement' ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-            }}
-          >
-            Quyết toán Thuế TNCN năm (05/QTT)
-          </button>
-        </div>
+      <PageHeader
+        title="Tiền lương & Phiếu lương"
+        description="Tính lương tự động theo ngày công, quản lý thưởng phạt và gửi phiếu lương cho nhân viên."
+        actions={
+          tab === 'adjustments' ? (
+            <button type="button" onClick={() => setAdjSheetOpen(true)} className="btn-primary">
+              <Plus className="h-4 w-4" />
+              Thêm thưởng / khấu trừ
+            </button>
+          ) : (
+            <>
+              <button type="button" onClick={() => setPwdSheetOpen(true)} className="btn-secondary">
+                <KeyRound className="h-4 w-4" />
+                Mật khẩu PDF
+              </button>
+              <button type="button" onClick={() => setCalcSheetOpen(true)} className="btn-primary">
+                <Calculator className="h-4 w-4" />
+                Tính kỳ lương mới
+              </button>
+            </>
+          )
+        }
+      />
+
+      {/* Segmented Tabs */}
+      <div className="inline-flex flex-wrap rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
+        <TabBtn active={tab === 'runs'} onClick={() => setTab('runs')}>
+          Bảng lương ({runs.length})
+        </TabBtn>
+        <TabBtn active={tab === 'adjustments'} onClick={() => setTab('adjustments')}>
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          Thưởng & Khấu trừ
+        </TabBtn>
+        <TabBtn active={tab === 'settlement'} onClick={() => setTab('settlement')}>
+          Quyết toán thuế năm
+        </TabBtn>
       </div>
 
-      {tab === 'adjustments' ? (
+      {/* TAB 1: Payroll Runs */}
+      {tab === 'runs' && (
         <div className="space-y-5">
-          <form onSubmit={handleCreateAdjustment} className="apple-card space-y-4 p-5">
-            <div>
-              <h2 className="text-sm font-semibold">Tạo Khoản Điều chỉnh Lương (Payroll Adjustment)</h2>
-              <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                Thưởng KPI, hoa hồng, truy lĩnh chịu/miễn thuế TNCN hoặc thu hồi tạm ứng sau thuế. Khoản PENDING tự động áp dụng khi Tính/Tính lại kỳ lương.
-              </p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-4 text-xs">
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Pháp nhân</span>
-                <select
-                  value={adjForm.legalEntityId || legalEntities[0]?.id || ''}
-                  onChange={(e) => setAdjForm({ ...adjForm, legalEntityId: e.target.value, employeeId: '' })}
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                >
-                  {legalEntities.map((le) => (
-                    <option key={le.id} value={le.id}>{le.code} — {le.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Nhân sự</span>
-                <select
-                  value={adjForm.employeeId || adjEmployees[0]?.id || ''}
-                  onChange={(e) => setAdjForm({ ...adjForm, employeeId: e.target.value })}
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                >
-                  {adjEmployees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.employeeCode} — {emp.fullName}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Kỳ lương (Tháng / Năm)</span>
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    value={adjForm.periodMonth}
-                    onChange={(e) => setAdjForm({ ...adjForm, periodMonth: Number(e.target.value) })}
-                    className="tabular-nums w-1/2 rounded-xl px-2.5 py-2 text-sm outline-none"
-                    style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                  />
-                  <input
-                    type="number"
-                    min={2024}
-                    max={2035}
-                    value={adjForm.periodYear}
-                    onChange={(e) => setAdjForm({ ...adjForm, periodYear: Number(e.target.value) })}
-                    className="tabular-nums w-1/2 rounded-xl px-2.5 py-2 text-sm outline-none"
-                    style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                  />
-                </div>
-              </label>
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Loại điều chỉnh</span>
-                <select
-                  value={adjForm.adjustmentType}
-                  onChange={(e) => {
-                    const nextType = e.target.value as PayrollAdjustmentType;
-                    const isDed = nextType === 'ADVANCE_RECOVERY' || nextType === 'DEDUCTION';
-                    setAdjForm({
-                      ...adjForm,
-                      adjustmentType: nextType,
-                      direction: isDed ? 'DEDUCTION' : 'ADDITION',
-                      taxTreatment: isDed ? 'NON_TAXABLE' : adjForm.taxTreatment,
-                    });
-                  }}
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                >
-                  {(Object.keys(ADJUSTMENT_LABELS) as PayrollAdjustmentType[]).map((k) => (
-                    <option key={k} value={k}>{ADJUSTMENT_LABELS[k]}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Chiều & Thuế TNCN</span>
-                <select
-                  disabled={adjForm.direction === 'DEDUCTION'}
-                  value={adjForm.taxTreatment}
-                  onChange={(e) => setAdjForm({ ...adjForm, taxTreatment: e.target.value as PayrollAdjustmentTaxTreatment })}
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none disabled:opacity-60"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                >
-                  <option value="TAXABLE">Chịu thuế TNCN (Taxable)</option>
-                  <option value="NON_TAXABLE">Miễn thuế / Sau thuế (Non-Taxable)</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Số tiền (VNĐ)</span>
-                <input
-                  type="number"
-                  required
-                  min={1_000}
-                  step={50_000}
-                  value={adjForm.amountVnd || ''}
-                  onChange={(e) => setAdjForm({ ...adjForm, amountVnd: Number(e.target.value) })}
-                  placeholder="VD: 3000000"
-                  className="tabular-nums w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                />
-              </label>
-              <label className="space-y-1 sm:col-span-2">
-                <span style={{ color: 'var(--ink-secondary)' }}>Diễn giải / Lý do (hiển thị trên Phiếu lương)</span>
-                <input
-                  required
-                  minLength={3}
-                  value={adjForm.reason}
-                  onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })}
-                  placeholder="VD: Thưởng hoàn thành dự án Q4 / Thu hồi tạm ứng đợt 1"
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                />
-              </label>
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                className="pressable inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium text-white"
-                style={{ background: 'var(--accent-primary)' }}
-              >
-                <Plus className="h-3.5 w-3.5" /> Thêm Khoản điều chỉnh
+          {runs.length === 0 ? (
+            <div className="apple-card flex flex-col items-center justify-center gap-3 py-14 text-center">
+              <Calculator className="h-8 w-8 opacity-40" />
+              <div>
+                <p className="text-base font-semibold">Chưa có kỳ lương nào</p>
+                <p className="mt-1 text-sm" style={{ color: 'var(--ink-secondary)' }}>
+                  Nhấn &ldquo;Tính kỳ lương mới&rdquo; để hệ thống tự động tính lương, bảo hiểm và thuế TNCN.
+                </p>
+              </div>
+              <button type="button" onClick={() => setCalcSheetOpen(true)} className="btn-primary">
+                <Calculator className="h-4 w-4" />
+                Tính kỳ lương đầu tiên
               </button>
             </div>
-          </form>
+          ) : (
+            <>
+              {/* Period Switcher Pills */}
+              <div className="flex flex-wrap gap-2">
+                {runs.map((run) => {
+                  const active = selectedRun?.id === run.id;
+                  return (
+                    <button
+                      key={run.id}
+                      type="button"
+                      onClick={() => setSelectedRunId(run.id)}
+                      className="pressable rounded-xl px-4 py-2.5 text-left text-sm"
+                      style={{
+                        background: active ? 'var(--accent-primary)' : 'var(--surface-elevated)',
+                        color: active ? '#ffffff' : 'var(--ink-primary)',
+                        boxShadow: active ? 'none' : 'var(--shadow-card)',
+                      }}
+                    >
+                      <div className="font-semibold">
+                        Tháng {run.periodMonth}/{run.periodYear}
+                        {run.runType === 'THIRTEENTH_MONTH' ? ' · Tháng 13' : ''}
+                      </div>
+                      <div className="text-xs opacity-80">
+                        {run.legalEntityCode} · {PAYROLL_STATUS_LABELS[run.status] ?? run.status}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
 
-          <div className="apple-card overflow-hidden">
-            <div className="border-b px-5 py-3.5" style={{ borderColor: 'var(--border-hairline)' }}>
-              <h3 className="text-sm font-semibold">Danh sách Khoản Điều chỉnh Lương ({adjustments.length})</h3>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b text-xs uppercase tracking-[0.04em]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
-                    <th className="px-4 py-2.5">Nhân sự / Kỳ</th>
-                    <th className="px-4 py-2.5">Loại & Lý do</th>
-                    <th className="px-4 py-2.5 text-right">Số tiền</th>
-                    <th className="px-4 py-2.5">Trạng thái</th>
-                    <th className="px-4 py-2.5 text-right">Thao tác</th>
+              {/* Selected Run Overview + Stepper */}
+              {selectedRun && (
+                <div className="apple-card space-y-5 p-6">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h2 className="text-lg font-semibold">
+                        {selectedRun.legalEntityName} — Tháng {selectedRun.periodMonth}/{selectedRun.periodYear}
+                      </h2>
+                      <p className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                        Công chuẩn: {selectedRun.standardWorkDays} ngày · So với kỳ trước:{' '}
+                        <strong>
+                          {selectedRun.variancePct >= 0 ? `+${selectedRun.variancePct}%` : `${selectedRun.variancePct}%`}
+                        </strong>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(selectedRun.status === 'DRAFT' || selectedRun.status === 'CALCULATED') && (
+                        <button
+                          type="button"
+                          onClick={() => handleRecalculateRun(selectedRun.id)}
+                          className="btn-secondary min-h-[38px] text-xs"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" /> Tính lại
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setConfirmSendEmailRunId(selectedRun.id)}
+                        className="btn-secondary min-h-[38px] text-xs"
+                      >
+                        <Send className="h-3.5 w-3.5" /> Gửi phiếu lương
+                      </button>
+                      {selectedRun.status === 'LOCKED' ? (
+                        <span
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
+                          style={{ background: 'var(--status-success-bg)', color: 'var(--status-success)' }}
+                        >
+                          <Lock className="h-3.5 w-3.5" /> Bảng lương đã chốt
+                        </span>
+                      ) : (
+                        nextStep && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              nextStep.target === 'LOCKED'
+                                ? setConfirmLockRunId(selectedRun.id)
+                                : executeTransition(selectedRun.id, nextStep.target)
+                            }
+                            className="btn-primary min-h-[38px] text-xs"
+                          >
+                            {nextStep.target === 'LOCKED' ? <Lock className="h-3.5 w-3.5" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+                            {nextStep.label}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Clean 4-Step Visual Progress Bar */}
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {WORKFLOW_STEPS.map((step, idx) => {
+                      const done = currentStepIdx >= idx;
+                      const current = currentStepIdx === idx;
+                      return (
+                        <div
+                          key={step.status}
+                          className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium"
+                          style={{
+                            background: current
+                              ? 'var(--accent-soft)'
+                              : done
+                                ? 'var(--status-success-bg)'
+                                : 'var(--surface-canvas)',
+                            color: current
+                              ? 'var(--accent-primary)'
+                              : done
+                                ? 'var(--status-success)'
+                                : 'var(--ink-tertiary)',
+                          }}
+                        >
+                          {done && <Check className="h-3.5 w-3.5 shrink-0" />}
+                          <span>{step.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Key Totals */}
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="rounded-xl p-4" style={{ background: 'var(--surface-canvas)' }}>
+                      <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>Tổng thu nhập trước khấu trừ</p>
+                      <p className="tabular-nums mt-1 text-xl font-semibold">{formatVnd(selectedRun.totalGrossVnd)}</p>
+                    </div>
+                    <div className="rounded-xl p-4" style={{ background: 'var(--surface-canvas)' }}>
+                      <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>Tổng thực chi cho nhân viên</p>
+                      <p className="tabular-nums mt-1 text-xl font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                        {formatVnd(selectedRun.totalNetVnd)}
+                      </p>
+                    </div>
+                    <div className="rounded-xl p-4" style={{ background: 'var(--surface-canvas)' }}>
+                      <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>Bảo hiểm & công đoàn công ty đóng</p>
+                      <p className="tabular-nums mt-1 text-xl font-semibold">{formatVnd(selectedRun.totalEmployerCostVnd)}</p>
+                    </div>
+                  </div>
+
+                  {/* Clean Export Strip */}
+                  <div className="flex flex-wrap items-center gap-2 border-t pt-4" style={{ borderColor: 'var(--border-hairline)' }}>
+                    <span className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                      Xuất file Excel:
+                    </span>
+                    <select
+                      value={bankTemplate}
+                      onChange={(e) => setBankTemplate(e.target.value as BankUncTemplate)}
+                      className="min-h-[36px] rounded-xl px-2.5 text-xs outline-none"
+                      style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
+                    >
+                      <option value="VCB">Vietcombank</option>
+                      <option value="TCB">Techcombank</option>
+                      <option value="BIDV">BIDV</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        apiDownloadBlob(
+                          `/api/v1/payroll/runs/${selectedRun.id}/export/bank-unc?bank=${bankTemplate}`,
+                          apiCtx,
+                          `ChuyenKhoan_${bankTemplate}.xlsx`,
+                        )
+                          .then(() => toast.success(`Đã tải file chuyển khoản ${bankTemplate}.`))
+                          .catch(handleApiError)
+                      }
+                      className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} /> File chuyển khoản
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        apiDownloadBlob(
+                          `/api/v1/payroll/runs/${selectedRun.id}/export/bhxh-d02lt`,
+                          apiCtx,
+                          'BHXH_D02-LT.xlsx',
+                        )
+                          .then(() => toast.success('Đã tải báo cáo BHXH mẫu D02-LT.'))
+                          .catch(handleApiError)
+                      }
+                      className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} /> Mẫu BHXH D02-LT
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        apiDownloadBlob(
+                          `/api/v1/payroll/runs/${selectedRun.id}/export/pit-05kk`,
+                          apiCtx,
+                          'TNCN_05KK.xlsx',
+                        )
+                          .then(() => toast.success('Đã tải tờ khai thuế TNCN 05/KK-TNCN.'))
+                          .catch(handleApiError)
+                      }
+                      className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--status-warning)' }} /> Tờ khai thuế TNCN
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Payslips Table */}
+              <div className="apple-card overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4" style={{ borderColor: 'var(--border-hairline)' }}>
+                  <h3 className="text-sm font-semibold">Chi tiết từng nhân viên ({payslips.length})</h3>
+                  {(data?.payslipEmails?.length ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowEmailPreview((v) => !v)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium"
+                      style={{ color: 'var(--accent-primary)' }}
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                      Đã gửi {data.payslipEmails.length} email phiếu lương
+                      <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showEmailPreview ? 'rotate-180' : ''}`} />
+                    </button>
+                  )}
+                </div>
+
+                {showEmailPreview && (data?.payslipEmails?.length ?? 0) > 0 && (
+                  <div className="border-b px-5 py-4 text-xs" style={{ borderColor: 'var(--border-hairline)', background: 'var(--surface-canvas)' }}>
+                    <p className="font-semibold">Mẫu email gần nhất gửi tới {data.payslipEmails[0].to}</p>
+                    <p className="mt-1" style={{ color: 'var(--ink-secondary)' }}>
+                      Tiêu đề: {data.payslipEmails[0].subject} · Đính kèm: {data.payslipEmails[0].attachmentFileName}
+                    </p>
+                  </div>
+                )}
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b text-xs font-medium" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
+                        <th className="px-5 py-3">Nhân viên</th>
+                        <th className="px-4 py-3 text-right">Thu nhập</th>
+                        <th className="px-4 py-3 text-right">Bảo hiểm</th>
+                        <th className="px-4 py-3 text-right">Thuế TNCN</th>
+                        <th className="px-4 py-3 text-right">Thực nhận</th>
+                        <th className="px-5 py-3 text-right">Phiếu lương</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {payslips.map((s) => {
+                        const empIns = s.employeeBhxhVnd + s.employeeBhytVnd + s.employeeBhtnVnd;
+                        const adjNet =
+                          (s.taxableAdjustmentVnd ?? 0) +
+                          (s.nonTaxableAdjustmentVnd ?? 0) -
+                          (s.deductionAdjustmentVnd ?? 0);
+                        return (
+                          <tr key={s.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
+                            <td className="px-5 py-3">
+                              <div className="font-medium">{s.employeeName}</div>
+                              <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+                                {s.employeeCode} · {s.departmentName}
+                                {adjNet !== 0 ? ` · Điều chỉnh ${adjNet > 0 ? '+' : ''}${formatVnd(adjNet)}` : ''}
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums">{formatVnd(s.grossIncomeVnd)}</td>
+                            <td className="px-4 py-3 text-right tabular-nums" style={{ color: 'var(--status-danger)' }}>
+                              -{formatVnd(empIns)}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums" style={{ color: 'var(--status-danger)' }}>
+                              -{formatVnd(s.pitVnd)}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                              {formatVnd(s.netPayVnd)}
+                            </td>
+                            <td className="px-5 py-3 text-right">
+                              <div className="inline-flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setActivePayslip(s)}
+                                  className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
+                                >
+                                  <FileText className="h-3.5 w-3.5" /> Xem
+                                </button>
+                                <Link
+                                  href={`/payroll/payslips/${s.id}`}
+                                  className="pressable flex h-9 w-9 items-center justify-center rounded-xl"
+                                  style={{ background: 'var(--surface-subtle)' }}
+                                  title="Mở trang riêng"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                </Link>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    apiDownloadBlob(
+                                      `/api/v1/payroll/payslips/${s.id}/pdf`,
+                                      apiCtx,
+                                      `PhieuLuong_${s.employeeCode}.pdf`,
+                                    ).catch(handleApiError)
+                                  }
+                                  className="btn-primary min-h-[36px] px-3 py-1 text-xs"
+                                >
+                                  <Download className="h-3.5 w-3.5" /> PDF
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: Adjustments */}
+      {tab === 'adjustments' && (
+        <div className="apple-card overflow-hidden">
+          <div className="border-b px-5 py-4" style={{ borderColor: 'var(--border-hairline)' }}>
+            <h2 className="text-sm font-semibold">Danh sách khoản thưởng & khấu trừ ({adjustments.length})</h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b text-xs font-medium" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
+                  <th className="px-5 py-3">Nhân viên & Kỳ lương</th>
+                  <th className="px-4 py-3">Nội dung</th>
+                  <th className="px-4 py-3 text-right">Số tiền</th>
+                  <th className="px-4 py-3">Trạng thái</th>
+                  <th className="px-5 py-3 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {adjustments.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-5 py-12 text-center text-sm" style={{ color: 'var(--ink-tertiary)' }}>
+                      Chưa có khoản thưởng, truy lĩnh hoặc khấu trừ nào. Nhấn &ldquo;Thêm thưởng / khấu trừ&rdquo; ở góc trên.
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {adjustments.length === 0 ? (
-                    <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-xs" style={{ color: 'var(--ink-tertiary)' }}>
-                        Chưa có khoản thưởng, truy lĩnh hay khấu trừ nào.
+                ) : (
+                  adjustments.map((a: any) => (
+                    <tr key={a.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
+                      <td className="px-5 py-3">
+                        <div className="font-medium">{a.employeeName}</div>
+                        <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+                          {a.employeeCode} · Tháng {a.periodMonth}/{a.periodYear}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <div className="font-semibold">
+                          {ADJUSTMENT_LABELS[a.adjustmentType as PayrollAdjustmentType] ?? a.adjustmentType}
+                          <span className="ml-1.5 font-normal" style={{ color: 'var(--ink-tertiary)' }}>
+                            ({a.taxTreatment === 'TAXABLE' ? 'Chịu thuế' : 'Miễn thuế'})
+                          </span>
+                        </div>
+                        <div className="mt-0.5" style={{ color: 'var(--ink-secondary)' }}>{a.reason}</div>
+                      </td>
+                      <td
+                        className="px-4 py-3 text-right tabular-nums font-semibold"
+                        style={{ color: a.direction === 'DEDUCTION' ? 'var(--status-danger)' : 'var(--status-success)' }}
+                      >
+                        {a.direction === 'DEDUCTION' ? '-' : '+'}
+                        {formatVnd(a.amountVnd)}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <span
+                          className="rounded-full px-2.5 py-0.5 font-medium"
+                          style={{
+                            background:
+                              a.status === 'APPLIED'
+                                ? 'var(--status-success-bg)'
+                                : a.status === 'CANCELLED'
+                                  ? 'var(--surface-subtle)'
+                                  : 'var(--status-warning-bg)',
+                            color:
+                              a.status === 'APPLIED'
+                                ? 'var(--status-success)'
+                                : a.status === 'CANCELLED'
+                                  ? 'var(--ink-tertiary)'
+                                  : 'var(--status-warning)',
+                          }}
+                        >
+                          {ADJ_STATUS_LABELS[a.status] ?? a.status}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        {a.status !== 'CANCELLED' && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelAdjustment(a.id)}
+                            className="pressable inline-flex h-9 w-9 items-center justify-center rounded-xl"
+                            style={{ background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
+                            title="Hủy khoản điều chỉnh"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </td>
                     </tr>
-                  ) : (
-                    adjustments.map((a: any) => (
-                      <tr key={a.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
-                        <td className="px-4 py-2.5">
-                          <div className="font-medium">{a.employeeName}</div>
-                          <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
-                            {a.employeeCode} · {a.legalEntityCode} · T{a.periodMonth}/{a.periodYear}
-                          </div>
-                        </td>
-                        <td className="px-4 py-2.5 text-xs">
-                          <div className="font-semibold">
-                            {ADJUSTMENT_LABELS[a.adjustmentType as PayrollAdjustmentType] ?? a.adjustmentType} ({a.taxTreatment})
-                          </div>
-                          <div style={{ color: 'var(--ink-secondary)' }}>{a.reason}</div>
-                        </td>
-                        <td
-                          className="px-4 py-2.5 text-right tabular-nums font-semibold"
-                          style={{ color: a.direction === 'DEDUCTION' ? 'var(--status-danger)' : 'var(--status-success)' }}
-                        >
-                          {a.direction === 'DEDUCTION' ? '-' : '+'}
-                          {formatVnd(a.amountVnd)}
-                        </td>
-                        <td className="px-4 py-2.5 text-xs">
-                          <span
-                            className="rounded-full px-2.5 py-0.5 font-medium"
-                            style={{
-                              background:
-                                a.status === 'APPLIED'
-                                  ? 'var(--status-success-bg)'
-                                  : a.status === 'CANCELLED'
-                                    ? 'var(--surface-subtle)'
-                                    : 'var(--status-warning-bg)',
-                              color:
-                                a.status === 'APPLIED'
-                                  ? 'var(--status-success)'
-                                  : a.status === 'CANCELLED'
-                                    ? 'var(--ink-tertiary)'
-                                    : 'var(--status-warning)',
-                            }}
-                          >
-                            {a.status}
-                          </span>
-                        </td>
-                        <td className="px-4 py-2.5 text-right">
-                          {a.status !== 'CANCELLED' && (
-                            <button
-                              type="button"
-                              onClick={() => handleCancelAdjustment(a.id)}
-                              className="pressable rounded-lg p-1.5"
-                              style={{ background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
-                              title="Hủy khoản điều chỉnh"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
-      ) : tab === 'settlement' ? (
+      )}
+
+      {/* TAB 3: Annual Tax Settlement */}
+      {tab === 'settlement' && (
         <div className="apple-card overflow-hidden">
-          <div className="flex items-center justify-between border-b px-5 py-3.5" style={{ borderColor: 'var(--border-hairline)' }}>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4" style={{ borderColor: 'var(--border-hairline)' }}>
             <div>
-              <h2 className="text-sm font-semibold">Quyết toán Thuế TNCN năm {calcYear} (Thông tư 111/2013/TT-BTC)</h2>
+              <h2 className="text-sm font-semibold">Quyết toán thuế thu nhập cá nhân năm {calcYear}</h2>
               <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                Tự động cộng dồn thu nhập chịu thuế, BH bắt buộc, 12 tháng giảm trừ gia cảnh và đối chiếu thuế đã khấu trừ.
+                Tự động tổng hợp thu nhập và thuế đã khấu trừ suốt cả năm
               </p>
             </div>
             <input
               type="number"
               value={calcYear}
               onChange={(e) => setCalcYear(Number(e.target.value))}
-              className="tabular-nums w-24 rounded-xl px-3 py-1.5 text-xs outline-none"
-              style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
+              className="field-input tabular-nums w-28"
+              aria-label="Chọn năm quyết toán"
             />
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead>
-                <tr className="border-b text-xs uppercase tracking-[0.04em]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
-                  <th className="px-4 py-3">Nhân sự</th>
-                  <th className="px-4 py-3 text-right">TN tính thuế năm</th>
+                <tr className="border-b text-xs font-medium" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
+                  <th className="px-5 py-3">Nhân viên</th>
+                  <th className="px-4 py-3 text-right">Thu nhập tính thuế</th>
                   <th className="px-4 py-3 text-right">Thuế phải nộp</th>
                   <th className="px-4 py-3 text-right">Đã khấu trừ</th>
-                  <th className="px-4 py-3 text-right">Chênh lệch Quyết toán</th>
+                  <th className="px-5 py-3 text-right">Chênh lệch</th>
                 </tr>
               </thead>
               <tbody>
                 {(settlementData?.settlements ?? []).map((row: any) => (
                   <tr key={row.employeeId} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
-                    <td className="px-4 py-3">
+                    <td className="px-5 py-3">
                       <div className="font-medium">{row.employeeName}</div>
                       <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
-                        {row.employeeCode} · {row.monthsCounted} kỳ
+                        {row.employeeCode} · {row.monthsCounted} tháng
                       </div>
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums">{formatVnd(row.annualTaxableIncomeVnd)}</td>
                     <td className="px-4 py-3 text-right tabular-nums">{formatVnd(row.annualPitDueVnd)}</td>
                     <td className="px-4 py-3 text-right tabular-nums">{formatVnd(row.totalPitWithheldVnd)}</td>
                     <td
-                      className="px-4 py-3 text-right tabular-nums font-semibold"
+                      className="px-5 py-3 text-right tabular-nums font-semibold"
                       style={{
                         color:
                           row.settlementDeltaVnd < 0
@@ -601,7 +827,7 @@ export default function PayrollPage() {
                         ? `Hoàn thuế ${formatVnd(Math.abs(row.settlementDeltaVnd))}`
                         : row.settlementDeltaVnd > 0
                           ? `Nộp thêm ${formatVnd(row.settlementDeltaVnd)}`
-                          : 'Cân bằng (0 ₫)'}
+                          : 'Đã cân bằng'}
                     </td>
                   </tr>
                 ))}
@@ -609,394 +835,215 @@ export default function PayrollPage() {
             </table>
           </div>
         </div>
-      ) : (
-        <>
-          {/* Calculate New Payroll Run Bar */}
-          <form onSubmit={handleCalculateRun} className="apple-card grid gap-3 p-4 sm:grid-cols-6">
+      )}
+
+      {/* Slide-Over Sheet: Calculate New Payroll Run */}
+      <SlideOverSheet
+        open={calcSheetOpen}
+        title="Tính kỳ lương mới"
+        description="Hệ thống tự động lấy dữ liệu công đã tổng hợp, khoản thưởng khấu trừ, bảo hiểm và thuế TNCN."
+        onClose={() => setCalcSheetOpen(false)}
+        width="md"
+        footer={
+          <>
+            <button type="button" onClick={() => setCalcSheetOpen(false)} className="btn-secondary">
+              Hủy
+            </button>
+            <button type="submit" form="calc-payroll-form" className="btn-primary">
+              <Calculator className="h-4 w-4" />
+              Tính lương ngay
+            </button>
+          </>
+        }
+      >
+        <form id="calc-payroll-form" onSubmit={handleCalculateRun} className="space-y-4">
+          {legalEntities.length > 1 && (
+            <Field label="Công ty thành viên">
+              <select
+                value={calcLeId || legalEntities[0]?.id || ''}
+                onChange={(e) => setCalcLeId(e.target.value)}
+                className="field-input"
+              >
+                {legalEntities.map((le) => (
+                  <option key={le.id} value={le.id}>
+                    {le.name} (Vùng {le.regionCode})
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Tháng">
+              <input type="number" min={1} max={12} required value={calcMonth} onChange={(e) => setCalcMonth(Number(e.target.value))} className="field-input tabular-nums" />
+            </Field>
+            <Field label="Năm">
+              <input type="number" min={2024} max={2035} required value={calcYear} onChange={(e) => setCalcYear(Number(e.target.value))} className="field-input tabular-nums" />
+            </Field>
+          </div>
+          <Field label="Loại kỳ lương">
+            <select value={calcType} onChange={(e) => setCalcType(e.target.value as PayrollRunType)} className="field-input">
+              <option value="MONTHLY">Lương tháng định kỳ</option>
+              <option value="THIRTEENTH_MONTH">Lương tháng 13</option>
+            </select>
+          </Field>
+          <Field label="Cách tính lương">
+            <select value={calcMode} onChange={(e) => setCalcMode(e.target.value as PayrollCalculationMode)} className="field-input">
+              <option value="GROSS_TO_NET">Từ lương thỏa thuận (Gross → Net)</option>
+              <option value="NET_TO_GROSS">Từ lương thực nhận (Net → Gross)</option>
+            </select>
+          </Field>
+        </form>
+      </SlideOverSheet>
+
+      {/* Slide-Over Sheet: Add Adjustment */}
+      <SlideOverSheet
+        open={adjSheetOpen}
+        title="Thêm khoản thưởng hoặc khấu trừ"
+        description="Khoản này sẽ tự động được cộng hoặc trừ khi bạn tính lương của tháng tương ứng."
+        onClose={() => setAdjSheetOpen(false)}
+        width="lg"
+        footer={
+          <>
+            <button type="button" onClick={() => setAdjSheetOpen(false)} className="btn-secondary">
+              Hủy
+            </button>
+            <button type="submit" form="add-adjustment-form" className="btn-primary">
+              Lưu khoản điều chỉnh
+            </button>
+          </>
+        }
+      >
+        <form id="add-adjustment-form" onSubmit={handleCreateAdjustment} className="grid gap-4 sm:grid-cols-2">
+          {legalEntities.length > 1 && (
+            <Field label="Công ty thành viên">
+              <select
+                value={adjForm.legalEntityId || legalEntities[0]?.id || ''}
+                onChange={(e) => setAdjForm({ ...adjForm, legalEntityId: e.target.value, employeeId: '' })}
+                className="field-input"
+              >
+                {legalEntities.map((le) => (
+                  <option key={le.id} value={le.id}>{le.name}</option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label="Nhân viên">
             <select
-              value={calcLeId || legalEntities[0]?.id || ''}
-              onChange={(e) => setCalcLeId(e.target.value)}
-              className="rounded-xl px-3 py-2 text-xs outline-none sm:col-span-2"
-              style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
+              value={adjForm.employeeId || adjEmployees[0]?.id || ''}
+              onChange={(e) => setAdjForm({ ...adjForm, employeeId: e.target.value })}
+              className="field-input"
             >
-              {legalEntities.map((le) => (
-                <option key={le.id} value={le.id}>
-                  {le.code} — {le.name} (Vùng {le.regionCode})
+              {adjEmployees.map((emp) => (
+                <option key={emp.id} value={emp.id}>
+                  {emp.employeeCode} — {emp.fullName}
                 </option>
               ))}
             </select>
-            <div className="flex gap-1.5">
+          </Field>
+          <Field label="Tháng áp dụng">
+            <input type="number" min={1} max={12} required value={adjForm.periodMonth} onChange={(e) => setAdjForm({ ...adjForm, periodMonth: Number(e.target.value) })} className="field-input tabular-nums" />
+          </Field>
+          <Field label="Năm áp dụng">
+            <input type="number" min={2024} max={2035} required value={adjForm.periodYear} onChange={(e) => setAdjForm({ ...adjForm, periodYear: Number(e.target.value) })} className="field-input tabular-nums" />
+          </Field>
+          <Field label="Loại khoản">
+            <select
+              value={adjForm.adjustmentType}
+              onChange={(e) => {
+                const nextType = e.target.value as PayrollAdjustmentType;
+                const isDed = nextType === 'ADVANCE_RECOVERY' || nextType === 'DEDUCTION';
+                setAdjForm({
+                  ...adjForm,
+                  adjustmentType: nextType,
+                  direction: isDed ? 'DEDUCTION' : 'ADDITION',
+                  taxTreatment: isDed ? 'NON_TAXABLE' : adjForm.taxTreatment,
+                });
+              }}
+              className="field-input"
+            >
+              {(Object.keys(ADJUSTMENT_LABELS) as PayrollAdjustmentType[]).map((k) => (
+                <option key={k} value={k}>{ADJUSTMENT_LABELS[k]}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Áp dụng thuế TNCN">
+            <select
+              disabled={adjForm.direction === 'DEDUCTION'}
+              value={adjForm.taxTreatment}
+              onChange={(e) => setAdjForm({ ...adjForm, taxTreatment: e.target.value as PayrollAdjustmentTaxTreatment })}
+              className="field-input"
+            >
+              <option value="TAXABLE">Tính vào thu nhập chịu thuế</option>
+              <option value="NON_TAXABLE">Không tính thuế / Trừ sau thuế</option>
+            </select>
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Số tiền (VNĐ)">
               <input
                 type="number"
-                min={1}
-                max={12}
-                value={calcMonth}
-                onChange={(e) => setCalcMonth(Number(e.target.value))}
-                className="tabular-nums w-1/2 rounded-xl px-2.5 py-2 text-xs outline-none"
-                style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                aria-label="Tháng"
+                required
+                min={1_000}
+                step={50_000}
+                value={adjForm.amountVnd || ''}
+                onChange={(e) => setAdjForm({ ...adjForm, amountVnd: Number(e.target.value) })}
+                placeholder="VD: 3000000"
+                className="field-input tabular-nums"
               />
+            </Field>
+          </div>
+          <div className="sm:col-span-2">
+            <Field label="Diễn giải (hiện trên phiếu lương nhân viên)">
               <input
-                type="number"
-                min={2024}
-                max={2035}
-                value={calcYear}
-                onChange={(e) => setCalcYear(Number(e.target.value))}
-                className="tabular-nums w-1/2 rounded-xl px-2.5 py-2 text-xs outline-none"
-                style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                aria-label="Năm"
+                required
+                minLength={3}
+                value={adjForm.reason}
+                onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })}
+                placeholder="VD: Thưởng hoàn thành dự án Quý 4"
+                className="field-input"
               />
-            </div>
-            <select
-              value={calcMode}
-              onChange={(e) => setCalcMode(e.target.value as PayrollCalculationMode)}
-              className="rounded-xl px-2.5 py-2 text-xs outline-none"
-              style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-            >
-              <option value="GROSS_TO_NET">Gross → Net</option>
-              <option value="NET_TO_GROSS">Net → Gross (TT111)</option>
-            </select>
-            <select
-              value={calcType}
-              onChange={(e) => setCalcType(e.target.value as PayrollRunType)}
-              className="rounded-xl px-2.5 py-2 text-xs outline-none"
-              style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-            >
-              <option value="MONTHLY">Lương tháng</option>
-              <option value="THIRTEENTH_MONTH">Lương tháng 13</option>
-            </select>
-            <button
-              type="submit"
-              className="pressable inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-white"
-              style={{ background: 'var(--accent-primary)' }}
-            >
-              <Calculator className="h-3.5 w-3.5" /> Tính kỳ lương
+            </Field>
+          </div>
+        </form>
+      </SlideOverSheet>
+
+      {/* Slide-Over Sheet: PDF Password Rule */}
+      <SlideOverSheet
+        open={pwdSheetOpen}
+        title="Mật khẩu mở file PDF phiếu lương"
+        description="Thiết lập quy tắc mật khẩu mặc định để bảo vệ riêng tư khi gửi phiếu lương qua email."
+        onClose={() => setPwdSheetOpen(false)}
+        width="md"
+        footer={
+          <>
+            <button type="button" onClick={() => setPwdSheetOpen(false)} className="btn-secondary">
+              Hủy
             </button>
-          </form>
-
-          {/* Runs Selector */}
-          <div className="flex flex-wrap gap-2">
-            {runs.map((run) => {
-              const active = selectedRun?.id === run.id;
-              return (
-                <button
-                  key={run.id}
-                  type="button"
-                  onClick={() => setSelectedRunId(run.id)}
-                  className="pressable rounded-xl px-4 py-2 text-left text-sm"
-                  style={{
-                    background: active ? 'var(--accent-primary)' : 'var(--surface-elevated)',
-                    color: active ? '#ffffff' : 'var(--ink-primary)',
-                    boxShadow: active ? 'none' : 'var(--shadow-card)',
-                  }}
-                >
-                  <div className="font-semibold">
-                    {run.legalEntityCode} · T{run.periodMonth}/{run.periodYear}
-                    {run.runType === 'THIRTEENTH_MONTH' ? ' (T13)' : ''}
-                  </div>
-                  <div className="text-xs opacity-80">
-                    {PAYROLL_STATUS_LABELS[run.status]} · {run.calculationMode === 'NET_TO_GROSS' ? 'Net→Gross' : 'Gross→Net'}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Password Policy + Queued Encrypted PDF Email Dispatch */}
-          <form onSubmit={handleSavePolicy} className="apple-card space-y-3 p-5">
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-              <h3 className="text-sm font-semibold">Mật khẩu PDF Tiếng Việt (BeVietnamPro) & Hàng đợi gửi Email 1-1</h3>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <select
-                value={rule}
-                onChange={(e) => setRule(e.target.value as PayslipPasswordRule)}
-                className="rounded-xl px-3 py-2 text-sm outline-none"
-                style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-              >
-                <option value="CCCD">Mặc định: Số CCCD (12 số)</option>
-                <option value="PHONE">Số điện thoại nhân sự</option>
-                <option value="EMPLOYEE_CODE">Mã nhân viên</option>
-                <option value="CUSTOM_PREFIX_CCCD">Tiền tố tùy biến + 6 số cuối CCCD</option>
-              </select>
-              {rule === 'CUSTOM_PREFIX_CCCD' ? (
-                <input
-                  value={customPrefix}
-                  onChange={(e) => setCustomPrefix(e.target.value)}
-                  placeholder="Tiền tố (vd: QTS@)"
-                  className="rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                />
-              ) : (
-                <input
-                  value={customHint}
-                  onChange={(e) => setCustomHint(e.target.value)}
-                  placeholder="Câu hướng dẫn mật khẩu (trống = tự động)"
-                  className="rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                />
-              )}
-              <div className="flex gap-2">
-                <button type="submit" className="pressable flex-1 rounded-xl px-3 py-2 text-xs font-medium" style={{ background: 'var(--surface-subtle)' }}>
-                  Lưu quy tắc
-                </button>
-                <button
-                  type="button"
-                  disabled={!selectedRun}
-                  onClick={() => selectedRun && setConfirmSendEmailRunId(selectedRun.id)}
-                  className="pressable inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-white"
-                  style={{ background: 'var(--accent-primary)' }}
-                >
-                  <Send className="h-3.5 w-3.5" /> Gửi Email PDF
-                </button>
-              </div>
-            </div>
-          </form>
-
-          {/* Selected Run Executive Brief */}
-          {selectedRun && (
-            <div className="apple-card space-y-5 p-5">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--accent-primary)' }}>
-                    Monthly Payroll Brief · Policy hiệu lực {selectedRun.policyEffectiveFrom}
-                  </p>
-                  <h2 className="mt-1 text-lg font-semibold">
-                    {selectedRun.legalEntityName} — Tháng {selectedRun.periodMonth}/{selectedRun.periodYear}
-                  </h2>
-                  <p className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-                    Công chuẩn: {selectedRun.standardWorkDays} ngày · Biến động Net so kỳ LOCKED trước:{' '}
-                    <strong>{selectedRun.variancePct >= 0 ? `+${selectedRun.variancePct}%` : `${selectedRun.variancePct}%`}</strong>
-                    {selectedRun.notes ? ` · ${selectedRun.notes}` : ''}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {(selectedRun.status === 'DRAFT' || selectedRun.status === 'CALCULATED') && (
-                    <button
-                      type="button"
-                      onClick={() => handleRecalculateRun(selectedRun.id)}
-                      className="pressable inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium"
-                      style={{ background: 'var(--surface-subtle)' }}
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" /> Tính lại
-                    </button>
-                  )}
-                  {selectedRun.status === 'LOCKED' ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold" style={{ background: 'var(--status-success-bg)', color: 'var(--status-success)' }}>
-                      <Lock className="h-3.5 w-3.5" /> Đã chốt bất biến (LOCKED)
-                    </span>
-                  ) : (
-                    nextStep && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          nextStep.target === 'LOCKED'
-                            ? setConfirmLockRunId(selectedRun.id)
-                            : executeTransition(selectedRun.id, nextStep.target)
-                        }
-                        className="pressable inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-medium text-white"
-                        style={{ background: 'var(--accent-primary)' }}
-                      >
-                        {nextStep.target === 'LOCKED' ? <Lock className="h-4 w-4" /> : <ShieldCheck className="h-4 w-4" />}
-                        {nextStep.label}
-                      </button>
-                    )
-                  )}
-                </div>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="rounded-xl p-4" style={{ background: 'var(--surface-canvas)' }}>
-                  <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>Tổng thu nhập Gross</p>
-                  <p className="tabular-nums mt-1 text-xl font-semibold">{formatVnd(selectedRun.totalGrossVnd)}</p>
-                </div>
-                <div className="rounded-xl p-4" style={{ background: 'var(--surface-canvas)' }}>
-                  <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>Tổng thực lĩnh Net</p>
-                  <p className="tabular-nums mt-1 text-xl font-semibold" style={{ color: 'var(--accent-primary)' }}>{formatVnd(selectedRun.totalNetVnd)}</p>
-                </div>
-                <div className="rounded-xl p-4" style={{ background: 'var(--surface-canvas)' }}>
-                  <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>BHXH/BHYT/BHTN/KPCĐ DN đóng</p>
-                  <p className="tabular-nums mt-1 text-xl font-semibold">{formatVnd(selectedRun.totalEmployerCostVnd)}</p>
-                </div>
-              </div>
-
-              {/* Vietnam Banking & Statutory Excel Export Strip */}
-              <div className="flex flex-wrap items-center gap-2 border-t pt-4" style={{ borderColor: 'var(--border-hairline)' }}>
-                <span className="text-xs font-semibold" style={{ color: 'var(--ink-secondary)' }}>
-                  Xuất báo cáo Excel chuẩn VN:
-                </span>
-                <select
-                  value={bankTemplate}
-                  onChange={(e) => setBankTemplate(e.target.value as BankUncTemplate)}
-                  className="rounded-lg px-2 py-1 text-xs outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                >
-                  <option value="VCB">UNC Vietcombank (VCB)</option>
-                  <option value="TCB">UNC Techcombank (TCB)</option>
-                  <option value="BIDV">UNC BIDV</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={() =>
-                    apiDownloadBlob(
-                      `/api/v1/payroll/runs/${selectedRun.id}/export/bank-unc?bank=${bankTemplate}`,
-                      apiCtx,
-                      `UNC_${bankTemplate}.xlsx`,
-                    )
-                      .then(() => toast.success(`Đã xuất file chuyển khoản UNC ${bankTemplate}.`))
-                      .catch(handleApiError)
-                  }
-                  className="pressable inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
-                  style={{ background: 'var(--surface-subtle)' }}
-                >
-                  <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} /> Xuất UNC ({bankTemplate})
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    apiDownloadBlob(
-                      `/api/v1/payroll/runs/${selectedRun.id}/export/bhxh-d02lt`,
-                      apiCtx,
-                      'BHXH_D02-LT.xlsx',
-                    )
-                      .then(() => toast.success('Đã xuất mẫu BHXH D02-LT.'))
-                      .catch(handleApiError)
-                  }
-                  className="pressable inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
-                  style={{ background: 'var(--surface-subtle)' }}
-                >
-                  <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} /> Mẫu BHXH D02-LT
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    apiDownloadBlob(
-                      `/api/v1/payroll/runs/${selectedRun.id}/export/pit-05kk`,
-                      apiCtx,
-                      'TNCN_05KK.xlsx',
-                    )
-                      .then(() => toast.success('Đã xuất tờ khai thuế TNCN 05/KK-TNCN.'))
-                      .catch(handleApiError)
-                  }
-                  className="pressable inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium"
-                  style={{ background: 'var(--surface-subtle)' }}
-                >
-                  <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--status-warning)' }} /> Tờ khai 05/KK-TNCN
-                </button>
-              </div>
-            </div>
+            <button type="submit" form="pwd-policy-form" className="btn-primary">
+              Lưu cài đặt
+            </button>
+          </>
+        }
+      >
+        <form id="pwd-policy-form" onSubmit={handleSavePolicy} className="space-y-4">
+          <Field label="Quy tắc mật khẩu">
+            <select value={rule} onChange={(e) => setRule(e.target.value as PayslipPasswordRule)} className="field-input">
+              <option value="CCCD">Số CCCD của nhân viên (khuyên dùng)</option>
+              <option value="PHONE">Số điện thoại của nhân viên</option>
+              <option value="EMPLOYEE_CODE">Mã nhân viên</option>
+              <option value="CUSTOM_PREFIX_CCCD">Ký tự riêng + 6 số cuối CCCD</option>
+            </select>
+          </Field>
+          {rule === 'CUSTOM_PREFIX_CCCD' ? (
+            <Field label="Ký tự mở đầu">
+              <input value={customPrefix} onChange={(e) => setCustomPrefix(e.target.value)} placeholder="VD: QTS@" className="field-input" />
+            </Field>
+          ) : (
+            <Field label="Ghi chú hướng dẫn trong email (để trống = tự động)">
+              <input value={customHint} onChange={(e) => setCustomHint(e.target.value)} placeholder="Nhập gợi ý cách mở file..." className="field-input" />
+            </Field>
           )}
-
-          {/* Email Queue Status Preview */}
-          {(data?.payslipEmails?.length ?? 0) > 0 && (
-            <div className="apple-card p-5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-semibold">
-                  <Mail className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                  Trạng thái hàng đợi Email Phiếu lương ({data.payslipEmails.length})
-                </div>
-                <span className="rounded-full px-2.5 py-0.5 text-xs font-medium" style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}>
-                  {data.payslipEmails[0].status} · {data.payslipEmails[0].provider}
-                </span>
-              </div>
-              <div className="mt-3 rounded-xl p-4 text-xs whitespace-pre-wrap" style={{ background: 'var(--surface-canvas)' }}>
-                <strong>To:</strong> {data.payslipEmails[0].to}
-                {'\n'}
-                <strong>Subject:</strong> {data.payslipEmails[0].subject}
-                {'\n'}
-                <strong>Attachment:</strong> {data.payslipEmails[0].attachmentFileName} (PDF Unicode Encrypted)
-                {'\n\n'}
-                {data.payslipEmails[0].bodyText}
-              </div>
-            </div>
-          )}
-
-          {/* Payslips Table */}
-          <div className="apple-card overflow-hidden">
-            <div className="flex items-center justify-between border-b px-5 py-3.5" style={{ borderColor: 'var(--border-hairline)' }}>
-              <h3 className="text-sm font-semibold">Chi tiết Bảng lương & Phiếu lương ({payslips.length})</h3>
-              <span className="inline-flex items-center gap-1 text-xs tabular-nums" style={{ color: 'var(--status-success)' }}>
-                <CheckCircle2 className="h-3.5 w-3.5" /> Font Unicode BeVietnamPro · Trần BHXH{' '}
-                {formatVnd(data?.activePolicy?.baseSalaryCapVnd ?? 46_800_000)}
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b text-xs uppercase tracking-[0.04em]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
-                    <th className="px-4 py-3">Nhân sự</th>
-                    <th className="px-4 py-3 text-right">Gross</th>
-                    <th className="px-4 py-3 text-right">BH NLĐ</th>
-                    <th className="px-4 py-3 text-right">Thuế TNCN</th>
-                    <th className="px-4 py-3 text-right">Thực lĩnh (Net)</th>
-                    <th className="px-4 py-3 text-right">Phiếu lương</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {payslips.map((s) => {
-                    const empIns = s.employeeBhxhVnd + s.employeeBhytVnd + s.employeeBhtnVnd;
-                    const adjNet =
-                      (s.taxableAdjustmentVnd ?? 0) +
-                      (s.nonTaxableAdjustmentVnd ?? 0) -
-                      (s.deductionAdjustmentVnd ?? 0);
-                    return (
-                      <tr key={s.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
-                        <td className="px-4 py-3">
-                          <div className="font-medium">{s.employeeName}</div>
-                          <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
-                            {s.employeeCode} · {s.departmentName}
-                            {adjNet !== 0 ? ` · ĐC: ${adjNet > 0 ? '+' : ''}${formatVnd(adjNet)}` : ''}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums">{formatVnd(s.grossIncomeVnd)}</td>
-                        <td className="px-4 py-3 text-right tabular-nums" style={{ color: 'var(--status-danger)' }}>-{formatVnd(empIns)}</td>
-                        <td className="px-4 py-3 text-right tabular-nums" style={{ color: 'var(--status-danger)' }}>-{formatVnd(s.pitVnd)}</td>
-                        <td className="px-4 py-3 text-right tabular-nums font-semibold" style={{ color: 'var(--accent-primary)' }}>{formatVnd(s.netPayVnd)}</td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="inline-flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setActivePayslip(s)}
-                              className="pressable inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium"
-                              style={{ background: 'var(--surface-subtle)' }}
-                            >
-                              <FileText className="h-3.5 w-3.5" /> Xem
-                            </button>
-                            <Link
-                              href={`/payroll/payslips/${s.id}`}
-                              className="pressable inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium"
-                              style={{ background: 'var(--surface-subtle)' }}
-                              title="Link trực tiếp tới phiếu lương"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </Link>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                apiDownloadBlob(
-                                  `/api/v1/payroll/payslips/${s.id}/pdf`,
-                                  apiCtx,
-                                  `PhieuLuong_${s.employeeCode}.pdf`,
-                                ).catch(handleApiError)
-                              }
-                              className="pressable inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-white"
-                              style={{ background: 'var(--accent-primary)' }}
-                            >
-                              <Download className="h-3.5 w-3.5" /> PDF
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </>
-      )}
+        </form>
+      </SlideOverSheet>
 
       <PayslipSheet
         payslip={activePayslip}
@@ -1007,10 +1054,10 @@ export default function PayrollPage() {
 
       <ConfirmActionDialog
         open={Boolean(confirmLockRunId)}
-        title="Chốt bất biến Kỳ lương (LOCKED)"
-        description="Sau khi chuyển sang trạng thái LOCKED, toàn bộ phiếu lương của kỳ này sẽ bị đóng băng vĩnh viễn và không thể tính lại hoặc sửa đổi. Mọi điều chỉnh phát sinh phải thực hiện ở kỳ lương kế tiếp."
-        confirmLabel="Chốt LOCKED bất biến"
-        confirmKeyword="LOCK"
+        title="Chốt bảng lương kỳ này"
+        description="Sau khi chốt, bảng lương và toàn bộ phiếu lương sẽ được khóa cố định để đảm bảo minh bạch và không thể chỉnh sửa lại."
+        confirmLabel="Xác nhận chốt bảng lương"
+        confirmKeyword="CHOT LUONG"
         tone="danger"
         onCancel={() => setConfirmLockRunId(null)}
         onConfirm={() => {
@@ -1020,9 +1067,9 @@ export default function PayrollPage() {
 
       <ConfirmActionDialog
         open={Boolean(confirmSendEmailRunId)}
-        title="Xác nhận gửi Email PDF Phiếu lương hàng loạt"
-        description={`Hệ thống sẽ sinh file PDF tiếng Việt có mật khẩu (quy tắc: ${rule}) và đẩy vào hàng đợi nền BullMQ để gửi tới toàn bộ ${payslips.length} nhân sự trong kỳ lương này.`}
-        confirmLabel="Đẩy hàng đợi gửi Email"
+        title="Gửi phiếu lương qua email"
+        description={`Hệ thống sẽ tạo file PDF có mật khẩu bảo vệ và gửi riêng tới email của từng nhân viên (${payslips.length} người).`}
+        confirmLabel="Gửi ngay"
         tone="warning"
         onCancel={() => setConfirmSendEmailRunId(null)}
         onConfirm={() => {
@@ -1030,5 +1077,40 @@ export default function PayrollPage() {
         }}
       />
     </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+        {label}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+function TabBtn({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
+      style={{
+        background: active ? 'var(--surface-elevated)' : 'transparent',
+        color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+      }}
+    >
+      {children}
+    </button>
   );
 }

@@ -33,20 +33,19 @@ export default function ShareablePayslipDetailPage({
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
-      <div className="no-print flex items-center justify-between">
+      <div className="no-print flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/payroll"
-          className="inline-flex items-center gap-1 text-xs font-medium hover:underline"
+          className="inline-flex items-center gap-1 text-sm font-medium hover:underline"
           style={{ color: 'var(--accent-primary)' }}
         >
-          <ChevronLeft className="h-3.5 w-3.5" /> Quay lại Bảng lương
+          <ChevronLeft className="h-4 w-4" /> Quay lại Bảng lương
         </Link>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => window.print()}
-            className="pressable inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium"
-            style={{ background: 'var(--surface-subtle)' }}
+            className="btn-secondary min-h-[38px] px-3 py-1.5 text-xs"
           >
             <Printer className="h-3.5 w-3.5" /> In phiếu
           </button>
@@ -59,48 +58,52 @@ export default function ShareablePayslipDetailPage({
                 `PhieuLuong_${slip.employeeCode}.pdf`,
               ).catch(handleApiError)
             }
-            className="pressable inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-white"
-            style={{ background: 'var(--accent-primary)' }}
+            className="btn-primary min-h-[38px] px-3.5 py-1.5 text-xs"
           >
-            <Download className="h-3.5 w-3.5" /> Tải PDF Mật khẩu
+            <Download className="h-3.5 w-3.5" /> Tải PDF
           </button>
         </div>
       </div>
 
       <div className="apple-card space-y-5 p-6">
         <div className="border-b pb-4" style={{ borderColor: 'var(--border-hairline)' }}>
-          <p className="text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--accent-primary)' }}>
-            Phiếu lương chi tiết · Tháng {slip.periodMonth}/{slip.periodYear} · {PAYROLL_STATUS_LABELS[slip.runStatus] ?? slip.runStatus}
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-[-0.02em]">{slip.employeeName}</h1>
-          <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-2xl font-semibold tracking-[-0.02em]">{slip.employeeName}</h1>
+            <span
+              className="rounded-full px-3 py-1 text-xs font-medium"
+              style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+            >
+              Tháng {slip.periodMonth}/{slip.periodYear} · {PAYROLL_STATUS_LABELS[slip.runStatus] ?? slip.runStatus}
+            </span>
+          </div>
+          <p className="mt-1 text-sm" style={{ color: 'var(--ink-secondary)' }}>
             {slip.employeeCode} · {slip.jobTitle} · {slip.departmentName} · {slip.legalEntityName}
           </p>
         </div>
 
         <div className="rounded-2xl p-5" style={{ background: 'var(--accent-soft)' }}>
-          <p className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>Thực lĩnh (Net Pay)</p>
+          <p className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>Số tiền thực nhận</p>
           <p className="tabular-nums mt-1 text-3xl font-semibold" style={{ color: 'var(--accent-primary)' }}>
             {formatVnd(slip.netPayVnd)}
           </p>
-          <p className="mt-1 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-            Công thực tế: {slip.workedDays} ngày · Phép hưởng lương: {slip.paidLeaveDays} ngày · Người phụ thuộc: {slip.dependentsCount}
+          <p className="mt-1.5 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+            Ngày công: {slip.workedDays} ngày · Phép hưởng lương: {slip.paidLeaveDays} ngày · Người phụ thuộc: {slip.dependentsCount}
           </p>
         </div>
 
         <div className="space-y-2 text-sm">
-          <Row label="Lương cơ bản hợp đồng" value={formatVnd(slip.baseSalaryVnd)} />
+          <Row label="Lương theo hợp đồng" value={formatVnd(slip.baseSalaryVnd)} />
           <Row label="Lương theo ngày công thực tế" value={formatVnd(slip.proratedSalaryVnd)} />
-          <Row label="Lương tăng ca (OT)" value={formatVnd(slip.overtimePayVnd)} />
+          <Row label="Lương tăng ca" value={formatVnd(slip.overtimePayVnd)} />
           <Row label="Phụ cấp chịu thuế" value={formatVnd(slip.taxableAllowanceVnd)} />
           <Row label="Phụ cấp miễn thuế" value={formatVnd(slip.nonTaxableAllowanceVnd)} />
-          <Row label="Tổng thu nhập Gross" value={formatVnd(slip.grossIncomeVnd)} bold />
-          <Row label="BHXH NLĐ (8%)" value={`-${formatVnd(slip.employeeBhxhVnd)}`} danger />
-          <Row label="BHYT NLĐ (1.5%)" value={`-${formatVnd(slip.employeeBhytVnd)}`} danger />
-          <Row label="BHTN NLĐ (1%)" value={`-${formatVnd(slip.employeeBhtnVnd)}`} danger />
-          <Row label="Thu nhập tính thuế TNCN" value={formatVnd(slip.taxableIncomeVnd)} />
-          <Row label="Thuế TNCN lũy tiến 7 bậc" value={`-${formatVnd(slip.pitVnd)}`} danger />
-          <Row label="BHXH/BHYT/BHTN/KPCĐ Doanh nghiệp đóng" value={formatVnd(slip.employerInsuranceVnd)} bold />
+          <Row label="Tổng thu nhập" value={formatVnd(slip.grossIncomeVnd)} bold />
+          <Row label="Bảo hiểm xã hội (8%)" value={`-${formatVnd(slip.employeeBhxhVnd)}`} danger />
+          <Row label="Bảo hiểm y tế (1,5%)" value={`-${formatVnd(slip.employeeBhytVnd)}`} danger />
+          <Row label="Bảo hiểm thất nghiệp (1%)" value={`-${formatVnd(slip.employeeBhtnVnd)}`} danger />
+          <Row label="Thu nhập tính thuế" value={formatVnd(slip.taxableIncomeVnd)} />
+          <Row label="Thuế thu nhập cá nhân" value={`-${formatVnd(slip.pitVnd)}`} danger />
+          <Row label="Phần bảo hiểm & công đoàn công ty đóng thêm" value={formatVnd(slip.employerInsuranceVnd)} bold />
         </div>
       </div>
     </div>

@@ -56,24 +56,24 @@ export function GuidedAccessModal({ error, onClose, onSubmit }: Props) {
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div
-                  className="flex h-10 w-10 items-center justify-center rounded-xl"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
                   style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
                 >
                   <ShieldAlert className="h-5 w-5" />
                 </div>
                 <div>
                   <h3 className="text-base font-semibold tracking-[-0.015em]">
-                    Yêu cầu cấp quyền (Guided Access Request)
+                    Bạn cần được cấp quyền cho tính năng này
                   </h3>
                   <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                    Thay vì lỗi 403 · Điều hướng tới {error.routeTo}
+                    Gửi yêu cầu nhanh để quản trị viên duyệt mở quyền cho bạn
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                className="pressable rounded-lg p-1.5"
+                className="pressable flex h-9 w-9 items-center justify-center rounded-xl"
                 style={{ color: 'var(--ink-tertiary)' }}
                 aria-label="Đóng"
               >
@@ -83,19 +83,9 @@ export function GuidedAccessModal({ error, onClose, onSubmit }: Props) {
 
             <div
               className="mt-4 rounded-xl p-3.5 text-sm leading-relaxed"
-              style={{ background: 'var(--surface-subtle)', color: 'var(--ink-primary)' }}
+              style={{ background: 'var(--surface-canvas)', color: 'var(--ink-primary)' }}
             >
               <p>{error.message}</p>
-              <div className="mt-2 flex flex-wrap gap-2 text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                {error.moduleCode && (
-                  <span className="rounded-md px-2 py-0.5 font-medium" style={{ background: 'var(--surface-elevated)' }}>
-                    Module: {error.moduleCode}
-                  </span>
-                )}
-                <span className="rounded-md px-2 py-0.5 font-medium" style={{ background: 'var(--surface-elevated)' }}>
-                  Hành động: {error.action}
-                </span>
-              </div>
             </div>
 
             {submitted ? (
@@ -103,44 +93,29 @@ export function GuidedAccessModal({ error, onClose, onSubmit }: Props) {
                 className="mt-5 flex items-center gap-2.5 rounded-xl p-4 text-sm font-medium"
                 style={{ background: 'var(--status-success-bg)', color: 'var(--status-success)' }}
               >
-                <CheckCircle2 className="h-5 w-5" />
-                Đã gửi Access Request tới SSO Control Plane ({error.routeTo}).
+                <CheckCircle2 className="h-5 w-5 shrink-0" />
+                Đã gửi yêu cầu thành công. Quản trị viên sẽ xem xét sớm nhất.
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="mt-4 space-y-3">
-                <label className="block text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                  Lý do đề xuất mở quyền / nâng cấp Entitlement Ceiling
+                <label className="block text-sm font-medium" style={{ color: 'var(--ink-secondary)' }}>
+                  Lý do cần mở quyền
                 </label>
                 <textarea
                   rows={3}
                   required
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  placeholder="Ví dụ: Cần bật phân hệ Bảng lương (PAYROLL) để chạy lương tháng 12/2026..."
-                  className="w-full rounded-xl px-3.5 py-2.5 text-sm outline-none"
-                  style={{
-                    background: 'var(--surface-canvas)',
-                    border: '1px solid var(--border-strong)',
-                    color: 'var(--ink-primary)',
-                  }}
+                  placeholder="Ví dụ: Cần truy cập bảng lương để hỗ trợ kiểm tra kỳ lương tháng này..."
+                  className="field-input"
                 />
                 <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="pressable rounded-xl px-3.5 py-2 text-sm font-medium"
-                    style={{ background: 'var(--surface-subtle)', color: 'var(--ink-primary)' }}
-                  >
+                  <button type="button" onClick={onClose} className="btn-secondary">
                     Để sau
                   </button>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="pressable inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium text-white"
-                    style={{ background: 'var(--accent-primary)' }}
-                  >
+                  <button type="submit" disabled={submitting} className="btn-primary">
                     <Send className="h-4 w-4" />
-                    {submitting ? 'Đang gửi...' : 'Gửi yêu cầu qua SSO'}
+                    {submitting ? 'Đang gửi...' : 'Gửi yêu cầu'}
                   </button>
                 </div>
               </form>

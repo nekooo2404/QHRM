@@ -60,29 +60,29 @@ export function PayslipSheet({ payslip, periodLabel, legalEntityName, onClose }:
           >
             <div className="flex items-start justify-between gap-3 border-b pb-4" style={{ borderColor: 'var(--border-hairline)' }}>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--accent-primary)' }}>
-                  Phiếu lương chi tiết · {periodLabel}
+                <h2 className="text-xl font-semibold tracking-[-0.02em]">{payslip.employeeName}</h2>
+                <p className="mt-0.5 text-sm" style={{ color: 'var(--ink-secondary)' }}>
+                  Phiếu lương {periodLabel} {legalEntityName ? `— ${legalEntityName}` : ''}
                 </p>
-                <h2 className="mt-1 text-xl font-semibold tracking-[-0.02em]">{payslip.employeeName}</h2>
-                <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                  {payslip.employeeCode} · {payslip.jobTitle ?? ''} · {legalEntityName}
+                <p className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+                  Mã NV: {payslip.employeeCode}
+                  {payslip.jobTitle ? ` · ${payslip.jobTitle}` : ''}
                 </p>
               </div>
               <div className="no-print flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="pressable inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium"
-                  style={{ background: 'var(--surface-subtle)', color: 'var(--ink-primary)' }}
+                  className="btn-secondary min-h-[38px] px-3 py-1.5 text-xs"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  In / PDF
+                  In phiếu
                 </button>
                 <button
                   type="button"
                   onClick={onClose}
-                  className="pressable rounded-lg p-1.5"
-                  style={{ color: 'var(--ink-tertiary)' }}
+                  className="pressable flex h-9 w-9 items-center justify-center rounded-xl"
+                  style={{ background: 'var(--surface-subtle)', color: 'var(--ink-secondary)' }}
                   aria-label="Đóng"
                 >
                   <X className="h-4 w-4" />
@@ -91,57 +91,50 @@ export function PayslipSheet({ payslip, periodLabel, legalEntityName, onClose }:
             </div>
 
             {/* Net Pay Highlight */}
-            <div
-              className="mt-5 rounded-2xl p-5"
-              style={{ background: 'var(--accent-soft)' }}
-            >
+            <div className="mt-5 rounded-2xl p-5" style={{ background: 'var(--accent-soft)' }}>
               <p className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
-                Thực lĩnh (Net Pay)
+                Số tiền thực nhận
               </p>
               <p className="tabular-nums mt-1 text-3xl font-semibold tracking-[-0.025em]" style={{ color: 'var(--accent-primary)' }}>
                 {formatVnd(payslip.netPayVnd)}
               </p>
-              <p className="mt-1 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-                Công thực tế: {payslip.workedDays} ngày · Phép hưởng lương: {payslip.paidLeaveDays} ngày
+              <p className="mt-2 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                Ngày công: {payslip.workedDays} ngày · Phép hưởng lương: {payslip.paidLeaveDays} ngày
                 {typeof payslip.dependentsCount === 'number' ? ` · Người phụ thuộc: ${payslip.dependentsCount}` : ''}
               </p>
             </div>
 
             {/* Breakdown Sections */}
-            <div className="mt-5 space-y-5 text-sm">
+            <div className="mt-6 space-y-6 text-sm">
               <section>
-                <h3 className="text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--ink-tertiary)' }}>
-                  1. Thu nhập (Gross Earnings)
-                </h3>
+                <h3 className="text-sm font-semibold">1. Các khoản thu nhập</h3>
                 <div className="mt-2 space-y-2">
-                  <Row label="Lương cơ bản hợp đồng" value={formatVnd(payslip.baseSalaryVnd)} />
+                  <Row label="Lương theo hợp đồng" value={formatVnd(payslip.baseSalaryVnd)} />
                   <Row label="Lương theo ngày công thực tế" value={formatVnd(payslip.proratedSalaryVnd)} />
-                  <Row label="Lương tăng ca (OT)" value={formatVnd(payslip.overtimePayVnd)} />
+                  <Row label="Lương tăng ca" value={formatVnd(payslip.overtimePayVnd)} />
                   <Row label="Phụ cấp chịu thuế" value={formatVnd(payslip.taxableAllowanceVnd)} />
-                  <Row label="Phụ cấp miễn thuế (Ăn trưa/Đi lại)" value={formatVnd(payslip.nonTaxableAllowanceVnd)} />
+                  <Row label="Phụ cấp ăn trưa & đi lại (miễn thuế)" value={formatVnd(payslip.nonTaxableAllowanceVnd)} />
                   {(payslip.taxableAdjustmentVnd ?? 0) > 0 && (
-                    <Row label="Thưởng / Truy lĩnh chịu thuế" value={`+ ${formatVnd(payslip.taxableAdjustmentVnd ?? 0)}`} />
+                    <Row label="Thưởng & truy lĩnh" value={`+ ${formatVnd(payslip.taxableAdjustmentVnd ?? 0)}`} />
                   )}
                   {(payslip.nonTaxableAdjustmentVnd ?? 0) > 0 && (
-                    <Row label="Điều chỉnh miễn thuế" value={`+ ${formatVnd(payslip.nonTaxableAdjustmentVnd ?? 0)}`} />
+                    <Row label="Khoản cộng miễn thuế" value={`+ ${formatVnd(payslip.nonTaxableAdjustmentVnd ?? 0)}`} />
                   )}
-                  <Row label="Tổng thu nhập Gross" value={formatVnd(payslip.grossIncomeVnd)} bold />
+                  <Row label="Tổng thu nhập" value={formatVnd(payslip.grossIncomeVnd)} bold />
                 </div>
               </section>
 
               <section>
-                <h3 className="text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--ink-tertiary)' }}>
-                  2. Khấu trừ Bảo hiểm, Thuế TNCN & Tạm ứng (Chuẩn VN)
-                </h3>
+                <h3 className="text-sm font-semibold">2. Bảo hiểm & Thuế thu nhập cá nhân</h3>
                 <div className="mt-2 space-y-2">
-                  <Row label="BHXH người lao động (8%)" value={`- ${formatVnd(payslip.employeeBhxhVnd)}`} tone="danger" />
-                  <Row label="BHYT người lao động (1.5%)" value={`- ${formatVnd(payslip.employeeBhytVnd)}`} tone="danger" />
-                  <Row label="BHTN người lao động (1%)" value={`- ${formatVnd(payslip.employeeBhtnVnd)}`} tone="danger" />
-                  <Row label="Thu nhập tính thuế TNCN" value={formatVnd(payslip.taxableIncomeVnd)} />
-                  <Row label="Thuế TNCN lũy tiến 7 bậc" value={`- ${formatVnd(payslip.pitVnd)}`} tone="danger" />
+                  <Row label="Bảo hiểm xã hội (8%)" value={`- ${formatVnd(payslip.employeeBhxhVnd)}`} tone="danger" />
+                  <Row label="Bảo hiểm y tế (1,5%)" value={`- ${formatVnd(payslip.employeeBhytVnd)}`} tone="danger" />
+                  <Row label="Bảo hiểm thất nghiệp (1%)" value={`- ${formatVnd(payslip.employeeBhtnVnd)}`} tone="danger" />
+                  <Row label="Thu nhập tính thuế" value={formatVnd(payslip.taxableIncomeVnd)} />
+                  <Row label="Thuế TNCN" value={`- ${formatVnd(payslip.pitVnd)}`} tone="danger" />
                   {(payslip.deductionAdjustmentVnd ?? 0) > 0 && (
                     <Row
-                      label="Khấu trừ sau thuế / Thu hồi tạm ứng"
+                      label="Khấu trừ & thu hồi tạm ứng"
                       value={`- ${formatVnd(payslip.deductionAdjustmentVnd ?? 0)}`}
                       tone="danger"
                     />
@@ -149,9 +142,9 @@ export function PayslipSheet({ payslip, periodLabel, legalEntityName, onClose }:
                 </div>
               </section>
 
-              <section className="rounded-xl p-3.5" style={{ background: 'var(--surface-subtle)' }}>
+              <section className="rounded-xl p-4" style={{ background: 'var(--surface-canvas)' }}>
                 <Row
-                  label="Chi phí BHXH/BHYT/BHTN/KPCĐ doanh nghiệp đóng"
+                  label="Phần bảo hiểm & công đoàn công ty đóng thêm"
                   value={formatVnd(payslip.employerInsuranceVnd)}
                   bold
                 />

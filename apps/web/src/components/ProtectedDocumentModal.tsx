@@ -19,15 +19,9 @@ interface Props {
   onClose: () => void;
 }
 
-/**
- * True Copy-Protected Document Viewer:
- * Displays ONLY server-rendered rasterized PNG page images with dynamic watermark
- * (actor email + timestamp + IP) baked directly into pixels — zero selectable text or raw file URL.
- */
 export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  const [renderer, setRenderer] = useState('');
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -52,7 +46,6 @@ export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
         createdUrl = res.objectUrl;
         setImgUrl(res.objectUrl);
         setTotalPages(res.totalPages);
-        setRenderer(res.renderer);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -79,15 +72,15 @@ export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="flex items-center justify-between gap-3 border-b px-5 py-3.5"
+          className="flex items-center justify-between gap-3 border-b px-5 py-4"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--accent-primary)' }}>
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Server-Watermarked PNG Viewer ({doc.algorithm} · {renderer || 'rasterizer'})
-            </div>
-            <h3 className="mt-0.5 text-sm font-semibold">{doc.fileName}</h3>
+          <div className="min-w-0">
+            <h3 className="truncate text-base font-semibold">{doc.fileName}</h3>
+            <p className="mt-0.5 flex items-center gap-1.5 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+              <ShieldCheck className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} />
+              Tài liệu được bảo vệ bản quyền và gắn dấu người xem
+            </p>
           </div>
           <div className="flex items-center gap-2">
             {totalPages > 1 && (
@@ -96,24 +89,32 @@ export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
                   type="button"
                   disabled={page <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="p-0.5 disabled:opacity-40"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg disabled:opacity-40"
+                  aria-label="Trang trước"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
-                <span>
+                <span className="px-1 font-medium">
                   {page} / {totalPages}
                 </span>
                 <button
                   type="button"
                   disabled={page >= totalPages}
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="p-0.5 disabled:opacity-40"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg disabled:opacity-40"
+                  aria-label="Trang sau"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
             )}
-            <button type="button" onClick={onClose} className="pressable rounded-lg p-1.5" style={{ color: 'var(--ink-tertiary)' }}>
+            <button
+              type="button"
+              onClick={onClose}
+              className="pressable flex h-10 w-10 items-center justify-center rounded-xl"
+              style={{ background: 'var(--surface-subtle)', color: 'var(--ink-secondary)' }}
+              aria-label="Đóng"
+            >
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -122,25 +123,25 @@ export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
         <div className="flex-1 overflow-y-auto p-4" style={{ background: 'var(--surface-canvas)' }}>
           {loading ? (
             <div className="flex h-[520px] items-center justify-center text-sm" style={{ color: 'var(--ink-secondary)' }}>
-              Đang giải mã từ RustFS S3 + Vault KMS và đóng dấu Watermark trên server...
+              Đang mở tài liệu bảo mật...
             </div>
           ) : imgUrl ? (
             <img
               src={imgUrl}
               alt={doc.fileName}
               draggable={false}
-              className="mx-auto w-full max-w-[740px] rounded-xl shadow-sm pointer-events-none"
+              className="pointer-events-none mx-auto w-full max-w-[740px] rounded-xl shadow-sm"
             />
           ) : null}
         </div>
 
         <div
-          className="border-t px-5 py-2.5 text-xs"
+          className="border-t px-5 py-3 text-xs"
           style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}
         >
           {doc.copyProtected
-            ? 'Nội dung đã rasterize thành ảnh PNG đóng dấu Watermark động trực tiếp trên server — vô hiệu hóa copy text, kéo thả và tải bản gốc.'
-            : 'Tài khoản HR Admin / Company Owner có quyền tải bản gốc từ bảng hồ sơ kèm nhật ký kiểm toán IP bất biến.'}
+            ? 'Tài liệu hiển thị ở chế độ chỉ xem để bảo mật thông tin nội bộ.'
+            : 'Bạn có quyền tải bản gốc trực tiếp từ danh sách hồ sơ khi cần.'}
         </div>
       </div>
     </div>

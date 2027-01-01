@@ -4,9 +4,10 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
-  AlertTriangle,
   CalendarDays,
   Check,
+  CheckCircle2,
+  ChevronDown,
   Clock,
   FileSpreadsheet,
   Lock,
@@ -23,15 +24,17 @@ import {
 import { apiRequest } from '@/lib/api';
 import { useWorkspace } from '@/components/WorkspaceProvider';
 import { ConfirmActionDialog } from '@/components/ConfirmActionDialog';
+import { SlideOverSheet } from '@/components/SlideOverSheet';
+import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
 
 const REQUEST_TYPE_LABELS: Record<string, string> = {
   LEAVE: 'Nghỉ phép',
-  OVERTIME: 'Tăng ca (OT)',
+  OVERTIME: 'Tăng ca',
   ATTENDANCE_CORRECTION: 'Giải trình công',
-  EARLY_ARRIVAL: 'Đăng ký Đi sớm',
-  LATE_DEPARTURE: 'Đăng ký Về muộn',
-  ATTENDANCE_CLAIM: 'Khiếu nại sai công (Claim)',
+  EARLY_ARRIVAL: 'Đăng ký đi sớm',
+  LATE_DEPARTURE: 'Đăng ký về muộn',
+  ATTENDANCE_CLAIM: 'Báo sai công',
 };
 
 export default function AttendancePage() {
@@ -39,7 +42,14 @@ export default function AttendancePage() {
   const queryClient = useQueryClient();
   const legalEntities = bootstrap?.legalEntities ?? [];
 
-  const [tab, setTab] = useState<'operations' | 'shifts'>('operations');
+  const [tab, setTab] = useState<'daily' | 'periods' | 'shifts'>('daily');
+  const [showHolidays, setShowHolidays] = useState(false);
+
+  // Slide-over sheets
+  const [importSheetOpen, setImportSheetOpen] = useState(false);
+  const [aggregateSheetOpen, setAggregateSheetOpen] = useState(false);
+  const [shiftSheetOpen, setShiftSheetOpen] = useState(false);
+
   const [vendor, setVendor] = useState<'ZKTECO' | 'HIKVISION' | 'RONALD_JACK' | 'GENERIC'>('ZKTECO');
   const [confirmBulkEmail, setConfirmBulkEmail] = useState(false);
 
@@ -91,6 +101,29 @@ export default function AttendancePage() {
 
   const periods = periodsData ?? [];
   const shifts = shiftsData ?? [];
+  const pendingApprovals = (data.approvals ?? []).filter(
+    (r: any) => r.status === 'PENDING_MANAGER' || r.status === 'PENDING_HR',
+  );
+
+  function openNewShiftSheet() {
+    setShiftEditingId(null);
+    setShiftForm({
+      legalEntityId: legalEntities[0]?.id ?? '',
+      code: '',
+      name: '',
+      startTime: '08:00',
+      endTime: '17:00',
+      breakMinutes: 60,
+      graceMinutes: 15,
+      standardHours: 8,
+      isNightShift: false,
+      isRotating: false,
+      nightStartTime: '22:00',
+      nightEndTime: '06:00',
+      nightPremiumRate: 0.3,
+    });
+    setShiftSheetOpen(true);
+  }
 
   async function handleDecide(id: string, decision: 'APPROVE' | 'REJECT') {
     try {
@@ -108,12 +141,12 @@ export default function AttendancePage() {
 
   async function handleSendBulkAttendanceEmails() {
     try {
-      const res = await apiRequest<{ queuedCount: number; queueMode: string }>(
+      const res = await apiRequest<{ queuedCount: number }>(
         '/api/v1/attendance-leave/send-confirmation-emails',
         apiCtx,
         { method: 'POST' },
       );
-      toast.success(`Đã đưa ${res.queuedCount} email bảng chấm công vào hàng đợi nền (${res.queueMode}).`);
+      toast.success(`Đang gửi email xác nhận công tới ${res.queuedCount} nhân viên.`);
       setConfirmBulkEmail(false);
       await queryClient.invalidateQueries({ queryKey: ['attendance-summary'] });
     } catch (err) {
@@ -138,7 +171,9 @@ export default function AttendancePage() {
           }),
         },
       );
-      toast.success(`Đã tổng hợp công thực tế kỳ ${aggPeriod} cho ${res.aggregatedEmployees} nhân sự ACTIVE.`);
+      toast.success(`Đã tổng hợp xong công tháng ${aggPeriod} cho ${res.aggregatedEmployees} nhân viên.`);
+      setAggregateSheetOpen(false);
+      setTab('periods');
       await queryClient.invalidateQueries({ queryKey: ['attendance-periods'] });
       await queryClient.invalidateQueries({ queryKey: ['attendance-summary'] });
     } catch (err) {
@@ -153,7 +188,7 @@ export default function AttendancePage() {
         method: 'POST',
         body: JSON.stringify({ allowPendingOverride }),
       });
-      toast.success(`Đã chốt kỳ chấm công ${closeTargetPeriod.period} (CLOSED). Dữ liệu đã khóa sẵn sàng tính lương.`);
+      toast.success(`Đã chốt kỳ công tháng ${closeTargetPeriod.period}. Bạn có thể chuyển sang tính lương.`);
       setCloseTargetPeriod(null);
       await queryClient.invalidateQueries({ queryKey: ['attendance-periods'] });
     } catch (err) {
@@ -169,7 +204,7 @@ export default function AttendancePage() {
         method: 'POST',
         body: JSON.stringify({ reason: reopenReason }),
       });
-      toast.success(`Đã mở lại kỳ công ${reopenTargetPeriod.period} (REOPENED) và ghi nhận nhật ký kiểm toán.`);
+      toast.success(`Đã mở lại kỳ công tháng ${reopenTargetPeriod.period}.`);
       setReopenTargetPeriod(null);
       setReopenReason('');
       await queryClient.invalidateQueries({ queryKey: ['attendance-periods'] });
@@ -203,24 +238,10 @@ export default function AttendancePage() {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        toast.success('Đã tạo ca làm việc mới.');
+        toast.success('Đã thêm ca làm việc mới.');
       }
+      setShiftSheetOpen(false);
       setShiftEditingId(null);
-      setShiftForm({
-        legalEntityId: targetLe,
-        code: '',
-        name: '',
-        startTime: '08:00',
-        endTime: '17:00',
-        breakMinutes: 60,
-        graceMinutes: 15,
-        standardHours: 8,
-        isNightShift: false,
-        isRotating: false,
-        nightStartTime: '22:00',
-        nightEndTime: '06:00',
-        nightPremiumRate: 0.3,
-      });
       await queryClient.invalidateQueries({ queryKey: ['work-shifts'] });
     } catch (err) {
       handleApiError(err);
@@ -250,7 +271,7 @@ export default function AttendancePage() {
         reader.onerror = reject;
         reader.readAsDataURL(file);
       });
-      const res = await apiRequest<{ importedCount: number; errorCount: number; vendor: string }>(
+      const res = await apiRequest<{ importedCount: number; errorCount: number }>(
         '/api/v1/attendance-leave/import-excel',
         apiCtx,
         {
@@ -258,8 +279,9 @@ export default function AttendancePage() {
           body: JSON.stringify({ fileName: file.name, contentBase64: base64, vendor }),
         },
       );
-      toast.success(`Đã nhập ${res.importedCount} dòng công từ máy ${res.vendor} (${res.errorCount} dòng lỗi).`);
+      toast.success(`Đã nhập ${res.importedCount} dòng chấm công từ Excel${res.errorCount > 0 ? ` (${res.errorCount} dòng chưa hợp lệ)` : ''}.`);
       e.target.value = '';
+      setImportSheetOpen(false);
       await queryClient.invalidateQueries({ queryKey: ['attendance-summary'] });
     } catch (err) {
       handleApiError(err);
@@ -268,213 +290,393 @@ export default function AttendancePage() {
 
   return (
     <div className="space-y-6">
-      {/* Sub-navigation */}
-      <div className="inline-flex rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
-        <button
-          type="button"
-          onClick={() => setTab('operations')}
-          className="pressable inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
-          style={{
-            background: tab === 'operations' ? 'var(--surface-elevated)' : 'transparent',
-            color: tab === 'operations' ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-          }}
-        >
-          <Clock className="h-4 w-4" /> Chấm công & Chốt kỳ tháng ({periods.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('shifts')}
-          className="pressable inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
-          style={{
-            background: tab === 'shifts' ? 'var(--surface-elevated)' : 'transparent',
-            color: tab === 'shifts' ? 'var(--ink-primary)' : 'var(--ink-secondary)',
-          }}
-        >
-          <SlidersHorizontal className="h-4 w-4" /> Quản lý Ca làm việc (Work Shifts)
-        </button>
+      <PageHeader
+        title="Chấm công & Nghỉ phép"
+        description="Duyệt đơn hằng ngày, nhập dữ liệu máy chấm công và chốt công cuối tháng."
+        actions={
+          tab === 'shifts' ? (
+            <button type="button" onClick={openNewShiftSheet} className="btn-primary">
+              <Plus className="h-4 w-4" />
+              Thêm ca làm việc
+            </button>
+          ) : (
+            <>
+              <button type="button" onClick={() => setImportSheetOpen(true)} className="btn-secondary">
+                <FileSpreadsheet className="h-4 w-4" style={{ color: 'var(--status-success)' }} />
+                Nhập công Excel
+              </button>
+              <button type="button" onClick={() => setAggregateSheetOpen(true)} className="btn-primary">
+                <RefreshCw className="h-4 w-4" />
+                Tổng hợp công tháng
+              </button>
+            </>
+          )
+        }
+      />
+
+      {/* Segmented Tabs */}
+      <div className="inline-flex flex-wrap rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
+        <TabBtn active={tab === 'daily'} onClick={() => setTab('daily')} icon={Clock}>
+          Hằng ngày & Duyệt đơn
+          {pendingApprovals.length > 0 && (
+            <span
+              className="tabular-nums rounded-full px-1.5 py-0.5 text-[11px] font-semibold"
+              style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
+            >
+              {pendingApprovals.length}
+            </span>
+          )}
+        </TabBtn>
+        <TabBtn active={tab === 'periods'} onClick={() => setTab('periods')} icon={Lock}>
+          Chốt công tháng ({periods.length})
+        </TabBtn>
+        <TabBtn active={tab === 'shifts'} onClick={() => setTab('shifts')} icon={SlidersHorizontal}>
+          Ca làm việc
+        </TabBtn>
       </div>
 
-      {tab === 'shifts' ? (
-        <div className="space-y-5">
-          <form onSubmit={handleSaveShift} className="apple-card space-y-4 p-5">
+      {/* TAB 1: Daily Operations & Approvals */}
+      {tab === 'daily' && (
+        <div className="space-y-6">
+          {/* Calm Status Summary Strip */}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div className="apple-card p-5">
+              <p className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>Kỳ chấm công hiện tại</p>
+              <p className="tabular-nums mt-1.5 text-xl font-semibold">{data.closeBrief.period}</p>
+              <p className="mt-1 text-xs" style={{ color: 'var(--ink-tertiary)' }}>
+                {data.closeBrief.totalEmployees} nhân viên · {data.closeBrief.anomaliesCount} bất thường
+              </p>
+            </div>
+            <div className="apple-card p-5">
+              <p className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>Xác nhận bảng công</p>
+              <p className="tabular-nums mt-1.5 text-xl font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                {data.closeBrief.confirmedCount ?? 0} / {data.closeBrief.totalEmployees}
+              </p>
+              <p className="mt-1 text-xs" style={{ color: 'var(--ink-tertiary)' }}>
+                {data.closeBrief.claimedCount ?? 0} phản hồi sai công cần xử lý
+              </p>
+            </div>
+            <div className="apple-card flex flex-col justify-between gap-2 p-5">
+              <div>
+                <p className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>Gửi nhân viên kiểm tra công</p>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--ink-tertiary)' }}>
+                  Hệ thống tự gửi email riêng tới từng nhân viên
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmBulkEmail(true)}
+                className="btn-secondary w-full min-h-[38px] text-xs"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Gửi email xác nhận công
+              </button>
+            </div>
+          </div>
+
+          {/* Approval Inbox */}
+          <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold">
-                {shiftEditingId ? 'Cập nhật Ca làm việc' : 'Thiết lập Ca làm việc mới (Ca hành chính / Ca đêm / Ca xoay)'}
+              <h2 className="text-base font-semibold">
+                Đơn từ cần duyệt ({data.approvals.length})
               </h2>
-              {shiftEditingId && (
+            </div>
+
+            {data.approvals.length === 0 ? (
+              <div className="apple-card flex flex-col items-center justify-center gap-1.5 py-10 text-center">
+                <CheckCircle2 className="h-7 w-7" style={{ color: 'var(--status-success)' }} />
+                <p className="text-sm font-medium">Không có đơn nào đang chờ duyệt</p>
+                <p className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>
+                  Mọi đơn nghỉ phép, tăng ca và giải trình đều đã được xử lý gọn gàng.
+                </p>
+              </div>
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2">
+                {data.approvals.map((req: any) => {
+                  const isPending = req.status === 'PENDING_MANAGER' || req.status === 'PENDING_HR';
+                  return (
+                    <div key={req.id} className="apple-card flex flex-col justify-between gap-3 p-5">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold">{req.employeeName}</span>
+                          <StatusPill status={req.status} />
+                        </div>
+                        <p className="mt-1 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                          {REQUEST_TYPE_LABELS[req.requestType] ?? req.requestType} · {req.startDate} → {req.endDate} ({req.daysOrHours}{' '}
+                          {req.requestType === 'LEAVE' ? 'ngày' : 'giờ/lần'})
+                        </p>
+                        <p className="mt-2.5 text-sm leading-relaxed">{req.reason}</p>
+                      </div>
+                      {isPending && (
+                        <div className="flex items-center justify-end gap-2 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleDecide(req.id, 'REJECT')}
+                            className="pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium"
+                            style={{ background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
+                          >
+                            <X className="h-3.5 w-3.5" /> Từ chối
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDecide(req.id, 'APPROVE')}
+                            className="btn-primary min-h-[38px] px-4 py-1.5 text-xs"
+                          >
+                            <Check className="h-3.5 w-3.5" /> Phê duyệt
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Daily Attendance Matrix */}
+          <section className="apple-card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-4" style={{ borderColor: 'var(--border-hairline)' }}>
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                <h2 className="text-sm font-semibold">Bảng chấm công ngày {data.activeWorkDate}</h2>
+              </div>
+              {data.publicHolidays?.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setShiftEditingId(null)}
-                  className="text-xs hover:underline"
-                  style={{ color: 'var(--ink-tertiary)' }}
+                  onClick={() => setShowHolidays((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-medium"
+                  style={{ color: 'var(--accent-primary)' }}
                 >
-                  Hủy sửa
+                  <CalendarDays className="h-3.5 w-3.5" />
+                  Lịch nghỉ lễ năm nay ({data.publicHolidays.length})
+                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showHolidays ? 'rotate-180' : ''}`} />
                 </button>
               )}
             </div>
-            <div className="grid gap-3 sm:grid-cols-4 text-xs">
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Pháp nhân</span>
-                <select
-                  disabled={Boolean(shiftEditingId)}
-                  value={shiftForm.legalEntityId || legalEntities[0]?.id || ''}
-                  onChange={(e) => setShiftForm({ ...shiftForm, legalEntityId: e.target.value })}
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none disabled:opacity-60"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                >
-                  {legalEntities.map((le) => (
-                    <option key={le.id} value={le.id}>{le.code} — {le.name}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Mã ca</span>
-                <input
-                  required
-                  placeholder="VD: HC-0800"
-                  value={shiftForm.code}
-                  onChange={(e) => setShiftForm({ ...shiftForm, code: e.target.value })}
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                />
-              </label>
-              <label className="space-y-1 sm:col-span-2">
-                <span style={{ color: 'var(--ink-secondary)' }}>Tên ca làm việc</span>
-                <input
-                  required
-                  placeholder="VD: Ca Hành chính 08:00 – 17:00"
-                  value={shiftForm.name}
-                  onChange={(e) => setShiftForm({ ...shiftForm, name: e.target.value })}
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                />
-              </label>
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Giờ vào (HH:mm)</span>
-                <input
-                  required
-                  value={shiftForm.startTime}
-                  onChange={(e) => setShiftForm({ ...shiftForm, startTime: e.target.value })}
-                  className="tabular-nums w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                />
-              </label>
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Giờ ra (HH:mm)</span>
-                <input
-                  required
-                  value={shiftForm.endTime}
-                  onChange={(e) => setShiftForm({ ...shiftForm, endTime: e.target.value })}
-                  className="tabular-nums w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                />
-              </label>
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Nghỉ giữa ca (phút)</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={240}
-                  value={shiftForm.breakMinutes}
-                  onChange={(e) => setShiftForm({ ...shiftForm, breakMinutes: Number(e.target.value) })}
-                  className="tabular-nums w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                />
-              </label>
-              <label className="space-y-1">
-                <span style={{ color: 'var(--ink-secondary)' }}>Ân hạn trễ (phút) / Giờ chuẩn</span>
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    min={0}
-                    max={120}
-                    value={shiftForm.graceMinutes}
-                    onChange={(e) => setShiftForm({ ...shiftForm, graceMinutes: Number(e.target.value) })}
-                    className="tabular-nums w-1/2 rounded-xl px-2.5 py-2 text-sm outline-none"
-                    style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                    aria-label="Phút ân hạn"
-                  />
-                  <input
-                    type="number"
-                    step={0.5}
-                    min={1}
-                    max={16}
-                    value={shiftForm.standardHours}
-                    onChange={(e) => setShiftForm({ ...shiftForm, standardHours: Number(e.target.value) })}
-                    className="tabular-nums w-1/2 rounded-xl px-2.5 py-2 text-sm outline-none"
-                    style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                    aria-label="Giờ chuẩn"
-                  />
-                </div>
-              </label>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-4 text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={shiftForm.isNightShift}
-                    onChange={(e) => setShiftForm({ ...shiftForm, isNightShift: e.target.checked })}
-                  />
-                  Ca đêm (22:00–06:00, phụ cấp +{Math.round(shiftForm.nightPremiumRate * 100)}%)
-                </label>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={shiftForm.isRotating}
-                    onChange={(e) => setShiftForm({ ...shiftForm, isRotating: e.target.checked })}
-                  />
-                  Ca xoay (Rotating Shift)
-                </label>
+
+            {showHolidays && data.publicHolidays?.length > 0 && (
+              <div className="flex flex-wrap gap-2 border-b px-5 py-3.5" style={{ borderColor: 'var(--border-hairline)', background: 'var(--surface-canvas)' }}>
+                {data.publicHolidays.map((h: any) => (
+                  <span
+                    key={h.date}
+                    className="rounded-lg px-2.5 py-1 text-xs tabular-nums"
+                    style={{ background: 'var(--surface-elevated)', color: 'var(--ink-secondary)' }}
+                  >
+                    <strong style={{ color: 'var(--ink-primary)' }}>{h.date}</strong> · {h.name}
+                  </span>
+                ))}
               </div>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b text-xs font-medium" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
+                    <th className="px-5 py-3">Nhân viên</th>
+                    <th className="px-4 py-3">Đơn vị</th>
+                    <th className="px-4 py-3">Giờ vào</th>
+                    <th className="px-4 py-3">Giờ ra</th>
+                    <th className="px-4 py-3">Tổng giờ</th>
+                    <th className="px-5 py-3">Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.records.map((r: any) => (
+                    <tr key={r.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
+                      <td className="px-5 py-3">
+                        <div className="font-medium">{r.employeeName}</div>
+                        <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>{r.employeeCode}</div>
+                      </td>
+                      <td className="px-4 py-3 text-xs font-medium">{r.legalEntityCode}</td>
+                      <td className="px-4 py-3 tabular-nums">{r.checkInTime ?? '--:--'}</td>
+                      <td className="px-4 py-3 tabular-nums">{r.checkOutTime ?? '--:--'}</td>
+                      <td className="px-4 py-3 tabular-nums text-xs">
+                        {r.workedHours}h
+                        {r.otWeekdayHours > 0 ? ` (+${r.otWeekdayHours}h tăng ca)` : ''}
+                        {r.otNightHours > 0 ? ` · ${r.otNightHours}h đêm` : ''}
+                      </td>
+                      <td className="px-5 py-3">
+                        <StatusPill status={r.status} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: Monthly Period Close & Confirmations */}
+      {tab === 'periods' && (
+        <div className="space-y-6">
+          {/* Guided 3-step visual strip */}
+          <div className="apple-card grid gap-3 p-5 sm:grid-cols-3">
+            <StepGuide step="1" title="Tổng hợp công tháng" desc="Tự động gom ngày công, phép và tăng ca của cả tháng." />
+            <StepGuide step="2" title="Gửi nhân viên xác nhận" desc="Nhân viên kiểm tra số công và báo sai nếu có." />
+            <StepGuide step="3" title="Chốt kỳ công" desc="Khóa dữ liệu để chuyển sang tính bảng lương chính xác." />
+          </div>
+
+          <section className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold">Danh sách kỳ công ({periods.length})</h2>
               <button
-                type="submit"
-                className="pressable inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium text-white"
-                style={{ background: 'var(--accent-primary)' }}
+                type="button"
+                onClick={() => setConfirmBulkEmail(true)}
+                className="btn-secondary min-h-[38px] text-xs"
               >
-                <Plus className="h-3.5 w-3.5" /> {shiftEditingId ? 'Lưu ca' : 'Tạo ca làm việc'}
+                <Send className="h-3.5 w-3.5" />
+                Gửi email xác nhận công
               </button>
             </div>
-          </form>
 
-          <div className="apple-card overflow-hidden">
-            <div className="border-b px-5 py-3.5" style={{ borderColor: 'var(--border-hairline)' }}>
-              <h3 className="text-sm font-semibold">Danh mục Ca làm việc đang hoạt động ({shifts.length})</h3>
+            {periods.length === 0 ? (
+              <div className="apple-card flex flex-col items-center justify-center gap-3 py-12 text-center">
+                <p className="text-sm font-medium">Chưa có kỳ công tháng nào được tổng hợp</p>
+                <button type="button" onClick={() => setAggregateSheetOpen(true)} className="btn-primary">
+                  <RefreshCw className="h-4 w-4" />
+                  Tổng hợp kỳ công đầu tiên
+                </button>
+              </div>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {periods.map((p: any) => (
+                  <div key={p.id} className="apple-card flex flex-col justify-between gap-3 p-5 text-sm">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold tabular-nums">
+                          Tháng {p.period} · {p.legalEntityCode}
+                        </span>
+                        <StatusPill status={p.status} />
+                      </div>
+                      <p className="mt-2 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                        Công chuẩn: {p.standardWorkDays} ngày
+                      </p>
+                      <p className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+                        Tổng hợp lúc: {p.aggregatedAt ? p.aggregatedAt.slice(0, 16).replace('T', ' ') : '—'}
+                      </p>
+                      {p.closedBy && (
+                        <p className="mt-0.5 text-xs" style={{ color: 'var(--ink-tertiary)' }}>
+                          Người chốt: {p.closedBy}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex justify-end border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
+                      {p.status !== 'CLOSED' ? (
+                        <button
+                          type="button"
+                          onClick={() => setCloseTargetPeriod(p)}
+                          className="btn-primary min-h-[38px] px-3.5 py-1.5 text-xs"
+                        >
+                          <Lock className="h-3.5 w-3.5" /> Chốt kỳ công
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setReopenTargetPeriod(p)}
+                          className="pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium"
+                          style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
+                        >
+                          <Unlock className="h-3.5 w-3.5" /> Mở lại kỳ
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Employee Confirmations Tracker */}
+          <section className="apple-card overflow-hidden">
+            <div className="flex items-center gap-2 border-b px-5 py-4" style={{ borderColor: 'var(--border-hairline)' }}>
+              <Mail className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+              <h3 className="text-sm font-semibold">
+                Tình trạng xác nhận công của nhân viên ({data.confirmations.length})
+              </h3>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="border-b text-xs uppercase tracking-[0.04em]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
-                    <th className="px-4 py-2.5">Pháp nhân</th>
-                    <th className="px-4 py-2.5">Mã & Tên ca</th>
-                    <th className="px-4 py-2.5">Khung giờ</th>
-                    <th className="px-4 py-2.5">Nghỉ / Ân hạn / Chuẩn</th>
-                    <th className="px-4 py-2.5">Đặc tính</th>
-                    <th className="px-4 py-2.5 text-right">Thao tác</th>
+                  <tr className="border-b text-xs font-medium" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
+                    <th className="px-5 py-3">Nhân viên</th>
+                    <th className="px-4 py-3">Công · Phép · Tăng ca</th>
+                    <th className="px-4 py-3">Gửi email</th>
+                    <th className="px-5 py-3">Trạng thái</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {shifts.map((s: any) => (
+                  {data.confirmations.map((c: any) => (
+                    <tr key={c.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
+                      <td className="px-5 py-3">
+                        <div className="font-medium">{c.employeeName}</div>
+                        <div className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>{c.email}</div>
+                      </td>
+                      <td className="px-4 py-3 tabular-nums text-xs">
+                        {c.workedDays} công · {Number(c.paidLeaveDays ?? 0)} phép · {c.otHours}h tăng ca
+                      </td>
+                      <td className="px-4 py-3 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                        {c.emailSentAt ? `Đã gửi (${c.emailSentAt.slice(11, 16)})` : 'Chưa gửi'}
+                      </td>
+                      <td className="px-5 py-3">
+                        <StatusPill status={c.status} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: Work Shifts */}
+      {tab === 'shifts' && (
+        <div className="apple-card overflow-hidden">
+          <div className="border-b px-5 py-4" style={{ borderColor: 'var(--border-hairline)' }}>
+            <h2 className="text-sm font-semibold">Danh sách ca làm việc ({shifts.length})</h2>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b text-xs font-medium" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
+                  <th className="px-5 py-3">Đơn vị</th>
+                  <th className="px-4 py-3">Tên ca</th>
+                  <th className="px-4 py-3">Khung giờ</th>
+                  <th className="px-4 py-3">Quy định nghỉ & đi trễ</th>
+                  <th className="px-4 py-3">Loại ca</th>
+                  <th className="px-5 py-3 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shifts.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-5 py-10 text-center text-sm" style={{ color: 'var(--ink-tertiary)' }}>
+                      Chưa có ca làm việc nào. Nhấn &ldquo;Thêm ca làm việc&rdquo; để thiết lập.
+                    </td>
+                  </tr>
+                ) : (
+                  shifts.map((s: any) => (
                     <tr key={s.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
-                      <td className="px-4 py-2.5 text-xs font-medium">{s.legalEntityCode}</td>
-                      <td className="px-4 py-2.5">
-                        <span className="font-mono text-xs font-semibold" style={{ color: 'var(--accent-primary)' }}>{s.code}</span>{' '}
-                        <span className="font-medium">{s.name}</span>
+                      <td className="px-5 py-3 text-xs font-medium">{s.legalEntityCode}</td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium">{s.name}</div>
+                        <div className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>Mã ca: {s.code}</div>
                       </td>
-                      <td className="px-4 py-2.5 tabular-nums text-xs">{s.startTime} → {s.endTime}</td>
-                      <td className="px-4 py-2.5 tabular-nums text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                        Nghỉ {s.breakMinutes}p · Trễ ≤{s.graceMinutes}p · {s.standardHours}h
+                      <td className="px-4 py-3 tabular-nums text-sm font-medium">{s.startTime} – {s.endTime}</td>
+                      <td className="px-4 py-3 tabular-nums text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                        Nghỉ {s.breakMinutes} phút · Ân hạn {s.graceMinutes} phút · {s.standardHours} giờ/ca
                       </td>
-                      <td className="px-4 py-2.5 text-xs">
+                      <td className="px-4 py-3 text-xs">
                         {s.isNightShift ? (
-                          <span className="rounded-full px-2 py-0.5 font-medium" style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}>
+                          <span className="rounded-full px-2.5 py-0.5 font-medium" style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}>
                             Ca đêm (+{Math.round(s.nightPremiumRate * 100)}%)
                           </span>
                         ) : (
-                          <span style={{ color: 'var(--ink-tertiary)' }}>Ca ngày</span>
+                          <span style={{ color: 'var(--ink-secondary)' }}>Ca hành chính</span>
                         )}
                       </td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="px-5 py-3 text-right">
                         <div className="inline-flex gap-1.5">
                           <button
                             type="button"
@@ -495,393 +697,218 @@ export default function AttendancePage() {
                                 nightEndTime: s.nightEndTime,
                                 nightPremiumRate: s.nightPremiumRate,
                               });
+                              setShiftSheetOpen(true);
                             }}
-                            className="pressable rounded-lg p-1.5"
+                            className="pressable flex h-9 w-9 items-center justify-center rounded-xl"
                             style={{ background: 'var(--surface-subtle)' }}
+                            aria-label="Sửa ca"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
                             onClick={() => handleDeleteShift(s.id)}
-                            className="pressable rounded-lg p-1.5"
+                            className="pressable flex h-9 w-9 items-center justify-center rounded-xl"
                             style={{ background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
+                            aria-label="Xóa ca"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  ))
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
-      ) : (
-        <>
-          {/* Real Monthly Attendance Aggregation & Period Closing Control */}
-          <div className="apple-card space-y-4 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--accent-primary)' }}>
-                  Kỳ Chấm công Tháng (Attendance Period Aggregation & Lock)
-                </p>
-                <h2 className="text-sm font-semibold">
-                  Tổng hợp ngày công, phép hưởng lương & OT từ chấm công ngày → Chốt khóa kỳ (CLOSED) trước khi tính lương
-                </h2>
-              </div>
-              <form onSubmit={handleAggregatePeriod} className="flex flex-wrap items-center gap-2">
-                <select
-                  value={aggLeId || apiCtx.legalEntityId || legalEntities[0]?.id || ''}
-                  onChange={(e) => setAggLeId(e.target.value)}
-                  className="rounded-xl px-2.5 py-1.5 text-xs outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                >
-                  {legalEntities.map((le) => (
-                    <option key={le.id} value={le.id}>{le.code}</option>
-                  ))}
-                </select>
-                <input
-                  type="month"
-                  required
-                  value={aggPeriod}
-                  onChange={(e) => setAggPeriod(e.target.value)}
-                  className="tabular-nums rounded-xl px-2.5 py-1.5 text-xs outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={31}
-                  value={aggStdDays}
-                  onChange={(e) => setAggStdDays(Number(e.target.value))}
-                  className="tabular-nums w-16 rounded-xl px-2.5 py-1.5 text-xs outline-none"
-                  style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-                  title="Công chuẩn tháng"
-                />
-                <button
-                  type="submit"
-                  className="pressable inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium text-white"
-                  style={{ background: 'var(--accent-primary)' }}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" /> Tổng hợp công tháng
-                </button>
-              </form>
-            </div>
-
-            {periods.length > 0 && (
-              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {periods.map((p: any) => (
-                  <div key={p.id} className="rounded-xl p-3.5 text-xs space-y-2" style={{ background: 'var(--surface-canvas)' }}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold tabular-nums">
-                        {p.legalEntityCode} · Kỳ {p.period}
-                      </span>
-                      <StatusPill status={p.status} />
-                    </div>
-                    <p className="tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-                      Công chuẩn: {p.standardWorkDays} ngày · Tổng hợp:{' '}
-                      {p.aggregatedAt ? p.aggregatedAt.slice(0, 16).replace('T', ' ') : '—'}
-                    </p>
-                    {p.closedBy && (
-                      <p style={{ color: 'var(--ink-tertiary)' }}>Chốt bởi: {p.closedBy}</p>
-                    )}
-                    <div className="flex justify-end gap-1.5 pt-1">
-                      {p.status !== 'CLOSED' ? (
-                        <button
-                          type="button"
-                          onClick={() => setCloseTargetPeriod(p)}
-                          className="pressable inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium text-white"
-                          style={{ background: 'var(--accent-primary)' }}
-                        >
-                          <Lock className="h-3 w-3" /> Chốt kỳ công
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setReopenTargetPeriod(p)}
-                          className="pressable inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium"
-                          style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
-                        >
-                          <Unlock className="h-3 w-3" /> Mở lại kỳ
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Close Brief + Biometric Excel Import + Queued 1-1 Email Dispatch */}
-          <div className="apple-card flex flex-wrap items-center justify-between gap-4 p-5">
-            <div className="flex items-start gap-3">
-              <div
-                className="flex h-10 w-10 items-center justify-center rounded-xl"
-                style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
-              >
-                <AlertTriangle className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--ink-tertiary)' }}>
-                  Monthly Attendance Close Brief · Kỳ {data.closeBrief.period}
-                </p>
-                <h1 className="text-base font-semibold">
-                  {data.closeBrief.totalEmployees} nhân sự · {data.closeBrief.anomaliesCount} bất thường · {data.closeBrief.approvedEarlyLateCount ?? 0} đi sớm/về muộn đã duyệt
-                </h1>
-                <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                  Xác nhận công: {data.closeBrief.confirmedCount ?? 0}/{data.closeBrief.totalEmployees} đã xác nhận · {data.closeBrief.claimedCount ?? 0} khiếu nại sai công (Claim)
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={vendor}
-                onChange={(e) => setVendor(e.target.value as typeof vendor)}
-                className="rounded-xl px-2.5 py-2 text-xs font-medium outline-none"
-                style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
-              >
-                <option value="ZKTECO">Máy ZKTeco (.xlsx)</option>
-                <option value="HIKVISION">Máy Hikvision (.xlsx)</option>
-                <option value="RONALD_JACK">Máy Ronald Jack (.xlsx)</option>
-                <option value="GENERIC">Mẫu Excel Chuẩn</option>
-              </select>
-              <label
-                className="pressable inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium"
-                style={{ background: 'var(--surface-subtle)' }}
-              >
-                <FileSpreadsheet className="h-4 w-4" style={{ color: 'var(--status-success)' }} />
-                Import Công Excel
-                <input type="file" accept=".xlsx" className="hidden" onChange={handleImportExcel} />
-              </label>
-              <button
-                type="button"
-                onClick={() => setConfirmBulkEmail(true)}
-                className="pressable inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium text-white"
-                style={{ background: 'var(--accent-primary)' }}
-              >
-                <Send className="h-4 w-4" />
-                Gửi email công (Queue 1-1)
-              </button>
-            </div>
-          </div>
-
-          {/* Vietnam Statutory Public Holidays Banner */}
-          {data.publicHolidays?.length > 0 && (
-            <div className="apple-card p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--accent-primary)' }}>
-                <CalendarDays className="h-4 w-4" />
-                Lịch Ngày lễ Quốc gia Việt Nam ({data.activePeriod?.slice(0, 4)} — Dương lịch, Âm lịch & Nghỉ bù BLLĐ)
-              </div>
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                {data.publicHolidays.map((h: any) => (
-                  <span
-                    key={h.date}
-                    className="rounded-lg px-2.5 py-1 text-xs tabular-nums"
-                    style={{ background: 'var(--surface-canvas)', color: 'var(--ink-secondary)' }}
-                  >
-                    <strong style={{ color: 'var(--ink-primary)' }}>{h.date}</strong> · {h.name}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Approval Inbox */}
-          <section className="space-y-3">
-            <h2 className="text-sm font-semibold">Hộp thư Duyệt đơn (Phép · OT · Đi sớm/Về muộn · Claim 2 cấp)</h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              {data.approvals.map((req: any) => {
-                const isPending = req.status === 'PENDING_MANAGER' || req.status === 'PENDING_HR';
-                return (
-                  <div key={req.id} className="apple-card flex flex-col justify-between gap-3 p-4">
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold">{req.employeeName}</span>
-                        <StatusPill status={req.status} />
-                      </div>
-                      <p className="mt-1 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-                        {req.employeeCode} · <strong>{REQUEST_TYPE_LABELS[req.requestType] ?? req.requestType}</strong> · {req.startDate} → {req.endDate} ({req.daysOrHours}{' '}
-                        {req.requestType === 'LEAVE' ? 'ngày' : 'giờ/lần'})
-                      </p>
-                      <p className="mt-2 text-sm">{req.reason}</p>
-                    </div>
-                    {isPending && (
-                      <div className="flex items-center justify-end gap-2 border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
-                        <button
-                          type="button"
-                          onClick={() => handleDecide(req.id, 'REJECT')}
-                          className="pressable inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-medium"
-                          style={{ background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
-                        >
-                          <X className="h-3.5 w-3.5" /> Từ chối
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDecide(req.id, 'APPROVE')}
-                          className="pressable inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-xs font-medium text-white"
-                          style={{ background: 'var(--accent-primary)' }}
-                        >
-                          <Check className="h-3.5 w-3.5" /> Phê duyệt
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Confirmation & Email Delivery Queue Tracker */}
-          <section className="apple-card overflow-hidden">
-            <div className="flex items-center justify-between border-b px-5 py-3.5" style={{ borderColor: 'var(--border-hairline)' }}>
-              <div className="flex items-center gap-2">
-                <Mail className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                <h3 className="text-sm font-semibold">Theo dõi Xác nhận Chấm công ({data.confirmations.length})</h3>
-              </div>
-              <span className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>
-                Hàng đợi BullMQ + Idempotency Key chống gửi trùng
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b text-xs uppercase tracking-[0.04em]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
-                    <th className="px-4 py-2.5">Nhân sự</th>
-                    <th className="px-4 py-2.5">Công / Phép lương / OT</th>
-                    <th className="px-4 py-2.5">Email gửi</th>
-                    <th className="px-4 py-2.5">Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.confirmations.map((c: any) => (
-                    <tr key={c.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
-                      <td className="px-4 py-2.5">
-                        <div className="font-medium">{c.employeeName}</div>
-                        <div className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>{c.email}</div>
-                      </td>
-                      <td className="px-4 py-2.5 tabular-nums text-xs">
-                        {c.workedDays} công · {Number(c.paidLeaveDays ?? 0)} phép · {c.otHours}h OT · {c.approvedEarlyLateCount} đi sớm/về muộn
-                      </td>
-                      <td className="px-4 py-2.5 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-                        {c.emailSentAt ? `Đã gửi (${c.emailSentAt.slice(11, 16)})` : 'Chưa gửi'}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <StatusPill status={c.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {/* Daily Attendance Matrix */}
-          <section className="apple-card overflow-hidden">
-            <div className="flex items-center justify-between border-b px-5 py-3.5" style={{ borderColor: 'var(--border-hairline)' }}>
-              <div className="flex items-center gap-2">
-                <Clock className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                <h3 className="text-sm font-semibold">Bảng chấm công ngày {data.activeWorkDate}</h3>
-              </div>
-              <span className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>
-                Áp dụng cấu hình Ca làm việc (work_shifts) thực của từng Pháp nhân
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b text-xs uppercase tracking-[0.04em]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
-                    <th className="px-4 py-2.5">Nhân sự</th>
-                    <th className="px-4 py-2.5">Pháp nhân</th>
-                    <th className="px-4 py-2.5">Check-in</th>
-                    <th className="px-4 py-2.5">Check-out</th>
-                    <th className="px-4 py-2.5">Giờ công / OT / Ca đêm</th>
-                    <th className="px-4 py-2.5">Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.records.map((r: any) => (
-                    <tr key={r.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
-                      <td className="px-4 py-2.5">
-                        <div className="font-medium">{r.employeeName}</div>
-                        <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>{r.employeeCode}</div>
-                      </td>
-                      <td className="px-4 py-2.5 text-xs font-medium">{r.legalEntityCode}</td>
-                      <td className="px-4 py-2.5 tabular-nums">{r.checkInTime ?? '—'}</td>
-                      <td className="px-4 py-2.5 tabular-nums">{r.checkOutTime ?? '—'}</td>
-                      <td className="px-4 py-2.5 tabular-nums text-xs">
-                        {r.workedHours}h {r.otWeekdayHours > 0 ? `· +${r.otWeekdayHours}h OT` : ''}{' '}
-                        {r.otNightHours > 0 ? `· ${r.otNightHours}h đêm` : ''}
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <StatusPill status={r.status} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </>
       )}
 
-      {/* Reopen Period Modal */}
-      {reopenTargetPeriod && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ background: 'var(--surface-scrim)', backdropFilter: 'blur(4px)' }}
-          onClick={() => setReopenTargetPeriod(null)}
-        >
-          <form
-            onSubmit={handleReopenPeriod}
-            onClick={(e) => e.stopPropagation()}
-            className="apple-sheet w-full max-w-md rounded-2xl p-6 space-y-4"
-          >
-            <h3 className="text-base font-semibold">
-              Mở lại kỳ công {reopenTargetPeriod.period} ({reopenTargetPeriod.legalEntityCode})
-            </h3>
-            <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-              Mọi thao tác mở lại kỳ công đã chốt đều được lưu vĩnh viễn vào Nhật ký Kiểm toán Bất biến.
-            </p>
+      {/* Slide-Over Sheet: Import Biometric Excel */}
+      <SlideOverSheet
+        open={importSheetOpen}
+        title="Nhập dữ liệu máy chấm công"
+        description="Chọn dòng máy chấm công công ty đang dùng rồi tải file Excel (.xlsx) lên."
+        onClose={() => setImportSheetOpen(false)}
+        width="md"
+      >
+        <div className="space-y-4">
+          <Field label="Loại máy chấm công">
+            <select value={vendor} onChange={(e) => setVendor(e.target.value as typeof vendor)} className="field-input">
+              <option value="ZKTECO">Máy ZKTeco (.xlsx)</option>
+              <option value="HIKVISION">Máy Hikvision (.xlsx)</option>
+              <option value="RONALD_JACK">Máy Ronald Jack (.xlsx)</option>
+              <option value="GENERIC">File Excel mẫu chuẩn</option>
+            </select>
+          </Field>
+          <label className="btn-primary w-full cursor-pointer py-3">
+            <FileSpreadsheet className="h-4 w-4" />
+            Chọn file Excel từ máy tính
+            <input type="file" accept=".xlsx" className="hidden" onChange={handleImportExcel} />
+          </label>
+        </div>
+      </SlideOverSheet>
+
+      {/* Slide-Over Sheet: Aggregate Monthly Attendance */}
+      <SlideOverSheet
+        open={aggregateSheetOpen}
+        title="Tổng hợp công tháng"
+        description="Hệ thống sẽ tự động cộng dồn ngày công, nghỉ phép hưởng lương và giờ tăng ca của toàn bộ nhân viên."
+        onClose={() => setAggregateSheetOpen(false)}
+        width="md"
+        footer={
+          <>
+            <button type="button" onClick={() => setAggregateSheetOpen(false)} className="btn-secondary">
+              Hủy
+            </button>
+            <button type="submit" form="aggregate-period-form" className="btn-primary">
+              Bắt đầu tổng hợp
+            </button>
+          </>
+        }
+      >
+        <form id="aggregate-period-form" onSubmit={handleAggregatePeriod} className="space-y-4">
+          {legalEntities.length > 1 && (
+            <Field label="Công ty thành viên">
+              <select
+                value={aggLeId || apiCtx.legalEntityId || legalEntities[0]?.id || ''}
+                onChange={(e) => setAggLeId(e.target.value)}
+                className="field-input"
+              >
+                {legalEntities.map((le) => (
+                  <option key={le.id} value={le.id}>{le.name}</option>
+                ))}
+              </select>
+            </Field>
+          )}
+          <Field label="Tháng cần tổng hợp">
+            <input type="month" required value={aggPeriod} onChange={(e) => setAggPeriod(e.target.value)} className="field-input tabular-nums" />
+          </Field>
+          <Field label="Số ngày công chuẩn trong tháng">
+            <input type="number" min={1} max={31} required value={aggStdDays} onChange={(e) => setAggStdDays(Number(e.target.value))} className="field-input tabular-nums" />
+          </Field>
+        </form>
+      </SlideOverSheet>
+
+      {/* Slide-Over Sheet: Create / Edit Shift */}
+      <SlideOverSheet
+        open={shiftSheetOpen}
+        title={shiftEditingId ? 'Cập nhật ca làm việc' : 'Thêm ca làm việc mới'}
+        description="Cấu hình khung giờ vào ra, thời gian nghỉ trưa và quy định đi muộn."
+        onClose={() => setShiftSheetOpen(false)}
+        width="lg"
+        footer={
+          <>
+            <button type="button" onClick={() => setShiftSheetOpen(false)} className="btn-secondary">
+              Hủy
+            </button>
+            <button type="submit" form="shift-form" className="btn-primary">
+              {shiftEditingId ? 'Lưu thay đổi' : 'Tạo ca làm việc'}
+            </button>
+          </>
+        }
+      >
+        <form id="shift-form" onSubmit={handleSaveShift} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
+            {legalEntities.length > 1 && (
+              <Field label="Công ty thành viên">
+                <select
+                  disabled={Boolean(shiftEditingId)}
+                  value={shiftForm.legalEntityId || legalEntities[0]?.id || ''}
+                  onChange={(e) => setShiftForm({ ...shiftForm, legalEntityId: e.target.value })}
+                  className="field-input"
+                >
+                  {legalEntities.map((le) => (
+                    <option key={le.id} value={le.id}>{le.name}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            <Field label="Mã ca">
+              <input required placeholder="VD: HC-0800" value={shiftForm.code} onChange={(e) => setShiftForm({ ...shiftForm, code: e.target.value })} className="field-input" />
+            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Tên ca làm việc">
+                <input required placeholder="VD: Ca hành chính 08:00 – 17:00" value={shiftForm.name} onChange={(e) => setShiftForm({ ...shiftForm, name: e.target.value })} className="field-input" />
+              </Field>
+            </div>
+            <Field label="Giờ vào (HH:mm)">
+              <input required value={shiftForm.startTime} onChange={(e) => setShiftForm({ ...shiftForm, startTime: e.target.value })} className="field-input tabular-nums" />
+            </Field>
+            <Field label="Giờ ra (HH:mm)">
+              <input required value={shiftForm.endTime} onChange={(e) => setShiftForm({ ...shiftForm, endTime: e.target.value })} className="field-input tabular-nums" />
+            </Field>
+            <Field label="Nghỉ giữa ca (phút)">
+              <input type="number" min={0} max={240} value={shiftForm.breakMinutes} onChange={(e) => setShiftForm({ ...shiftForm, breakMinutes: Number(e.target.value) })} className="field-input tabular-nums" />
+            </Field>
+            <Field label="Cho phép đi muộn (phút)">
+              <input type="number" min={0} max={120} value={shiftForm.graceMinutes} onChange={(e) => setShiftForm({ ...shiftForm, graceMinutes: Number(e.target.value) })} className="field-input tabular-nums" />
+            </Field>
+            <Field label="Số giờ công chuẩn / ca">
+              <input type="number" step={0.5} min={1} max={16} value={shiftForm.standardHours} onChange={(e) => setShiftForm({ ...shiftForm, standardHours: Number(e.target.value) })} className="field-input tabular-nums" />
+            </Field>
+          </div>
+          <div className="space-y-2.5 rounded-xl p-4" style={{ background: 'var(--surface-canvas)' }}>
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={shiftForm.isNightShift}
+                onChange={(e) => setShiftForm({ ...shiftForm, isNightShift: e.target.checked })}
+              />
+              Ca làm đêm (22:00 – 06:00, tự động cộng phụ cấp +{Math.round(shiftForm.nightPremiumRate * 100)}%)
+            </label>
+            <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={shiftForm.isRotating}
+                onChange={(e) => setShiftForm({ ...shiftForm, isRotating: e.target.checked })}
+              />
+              Ca xoay linh hoạt
+            </label>
+          </div>
+        </form>
+      </SlideOverSheet>
+
+      {/* Slide-Over Sheet: Reopen Period */}
+      <SlideOverSheet
+        open={Boolean(reopenTargetPeriod)}
+        title={`Mở lại kỳ công ${reopenTargetPeriod?.period ?? ''}`}
+        description="Vui lòng ghi rõ lý do mở lại để lưu lịch sử điều chỉnh."
+        onClose={() => setReopenTargetPeriod(null)}
+        width="md"
+        footer={
+          <>
+            <button type="button" onClick={() => setReopenTargetPeriod(null)} className="btn-secondary">
+              Hủy
+            </button>
+            <button type="submit" form="reopen-period-form" className="btn-primary">
+              Xác nhận mở lại
+            </button>
+          </>
+        }
+      >
+        <form id="reopen-period-form" onSubmit={handleReopenPeriod} className="space-y-4">
+          <Field label="Lý do mở lại kỳ công">
             <textarea
               required
               minLength={5}
-              rows={3}
+              rows={4}
               value={reopenReason}
               onChange={(e) => setReopenReason(e.target.value)}
-              placeholder="Nhập lý do mở lại kỳ chấm công (tối thiểu 5 ký tự)..."
-              className="w-full rounded-xl p-3 text-sm outline-none"
-              style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
+              placeholder="Ví dụ: Bổ sung giải trình công ngày 28 cho phòng Kinh doanh..."
+              className="field-input"
             />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setReopenTargetPeriod(null)}
-                className="pressable rounded-xl px-4 py-2 text-xs font-medium"
-                style={{ background: 'var(--surface-subtle)' }}
-              >
-                Hủy
-              </button>
-              <button
-                type="submit"
-                className="pressable rounded-xl px-4 py-2 text-xs font-medium text-white"
-                style={{ background: 'var(--accent-primary)' }}
-              >
-                Xác nhận Mở lại
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+          </Field>
+        </form>
+      </SlideOverSheet>
 
       <ConfirmActionDialog
         open={Boolean(closeTargetPeriod)}
-        title={`Chốt khóa kỳ chấm công ${closeTargetPeriod?.period ?? ''}`}
-        description="Sau khi chuyển sang CLOSED, nhân sự và file Excel sẽ không thể check-in hay ghi đè chấm công vào kỳ này. Kỳ lương tháng sẽ sử dụng số công và phép đã tổng hợp."
-        confirmLabel="Chốt kỳ công (CLOSED)"
-        confirmKeyword="CLOSE"
+        title={`Chốt kỳ công tháng ${closeTargetPeriod?.period ?? ''}`}
+        description="Sau khi chốt, nhân viên sẽ không thể chấm công bổ sung vào tháng này và hệ thống sẽ dùng số công này để tính bảng lương."
+        confirmLabel="Chốt kỳ công"
+        confirmKeyword="CHOT CONG"
         tone="warning"
         onCancel={() => setCloseTargetPeriod(null)}
         onConfirm={() => handleClosePeriod(false)}
@@ -889,9 +916,9 @@ export default function AttendancePage() {
 
       <ConfirmActionDialog
         open={confirmBulkEmail}
-        title="Xác nhận gửi Email bảng chấm công hàng loạt"
-        description={`Hệ thống sẽ đưa ${data.confirmations.length} email bảng chấm công cá nhân 1-1 kỳ ${data.closeBrief.period} vào hàng đợi nền BullMQ / SMTP để gửi tới từng nhân sự.`}
-        confirmLabel="Xác nhận đẩy hàng đợi Email"
+        title="Gửi email xác nhận bảng công"
+        description={`Hệ thống sẽ tự động gửi email tổng hợp giờ công tháng ${data.closeBrief.period} tới từng người trong ${data.confirmations.length} nhân viên.`}
+        confirmLabel="Gửi ngay"
         tone="warning"
         onCancel={() => setConfirmBulkEmail(false)}
         onConfirm={handleSendBulkAttendanceEmails}
@@ -900,21 +927,76 @@ export default function AttendancePage() {
   );
 }
 
+function StepGuide({ step, title, desc }: { step: string; title: string; desc: string }) {
+  return (
+    <div className="flex items-start gap-3">
+      <span
+        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold"
+        style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+      >
+        {step}
+      </span>
+      <div>
+        <p className="text-sm font-semibold">{title}</p>
+        <p className="mt-0.5 text-xs" style={{ color: 'var(--ink-secondary)' }}>{desc}</p>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+        {label}
+      </span>
+      {children}
+    </label>
+  );
+}
+
+function TabBtn({
+  active,
+  onClick,
+  icon: Icon,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: any;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
+      style={{
+        background: active ? 'var(--surface-elevated)' : 'transparent',
+        color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
+      }}
+    >
+      <Icon className="h-4 w-4" />
+      {children}
+    </button>
+  );
+}
+
 function StatusPill({ status }: { status: string }) {
   const styles: Record<string, { bg: string; color: string; label: string }> = {
-    OPEN: { bg: 'var(--accent-soft)', color: 'var(--accent-primary)', label: 'Đang mở (OPEN)' },
-    CLOSED: { bg: 'var(--status-success-bg)', color: 'var(--status-success)', label: 'Đã chốt (CLOSED)' },
-    REOPENED: { bg: 'var(--status-warning-bg)', color: 'var(--status-warning)', label: 'Mở lại (REOPENED)' },
+    OPEN: { bg: 'var(--accent-soft)', color: 'var(--accent-primary)', label: 'Đang mở' },
+    CLOSED: { bg: 'var(--status-success-bg)', color: 'var(--status-success)', label: 'Đã chốt' },
+    REOPENED: { bg: 'var(--status-warning-bg)', color: 'var(--status-warning)', label: 'Đang mở lại' },
     PRESENT: { bg: 'var(--status-success-bg)', color: 'var(--status-success)', label: 'Đúng giờ' },
     APPROVED: { bg: 'var(--status-success-bg)', color: 'var(--status-success)', label: 'Đã duyệt' },
     CONFIRMED: { bg: 'var(--status-success-bg)', color: 'var(--status-success)', label: 'Đã xác nhận' },
-    RESOLVED: { bg: 'var(--status-success-bg)', color: 'var(--status-success)', label: 'Đã xử lý Claim' },
+    RESOLVED: { bg: 'var(--status-success-bg)', color: 'var(--status-success)', label: 'Đã xử lý' },
     LATE: { bg: 'var(--status-warning-bg)', color: 'var(--status-warning)', label: 'Đi muộn' },
-    PENDING_MANAGER: { bg: 'var(--status-warning-bg)', color: 'var(--status-warning)', label: 'Chờ Quản lý' },
+    PENDING_MANAGER: { bg: 'var(--status-warning-bg)', color: 'var(--status-warning)', label: 'Chờ quản lý' },
     PENDING_CONFIRMATION: { bg: 'var(--status-warning-bg)', color: 'var(--status-warning)', label: 'Chờ xác nhận' },
-    PENDING_HR: { bg: 'var(--accent-soft)', color: 'var(--accent-primary)', label: 'Chờ HR duyệt' },
-    MISSING_CHECKOUT: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger)', label: 'Thiếu Check-out' },
-    CLAIMED: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger)', label: 'Đang khiếu nại' },
+    PENDING_HR: { bg: 'var(--accent-soft)', color: 'var(--accent-primary)', label: 'Chờ nhân sự' },
+    MISSING_CHECKOUT: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger)', label: 'Quên chấm ra' },
+    CLAIMED: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger)', label: 'Có phản hồi' },
     REJECTED: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger)', label: 'Từ chối' },
   };
   const s = styles[status] ?? { bg: 'var(--surface-subtle)', color: 'var(--ink-secondary)', label: status };

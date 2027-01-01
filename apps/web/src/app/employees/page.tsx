@@ -19,19 +19,26 @@ import {
   ShieldCheck,
   Upload,
   Users,
-  X,
 } from 'lucide-react';
 import type { HrDocumentCategory } from '@qhrm/shared';
 import { apiDownloadBlob, apiRequest } from '@/lib/api';
-import { CONTRACT_LABELS, ROLE_LABELS, formatVnd } from '@/lib/format';
+import {
+  CONTRACT_LABELS,
+  EMPLOYEE_STATUS_LABELS,
+  ROLE_LABELS,
+  formatFileSize,
+  formatVnd,
+} from '@/lib/format';
 import { useWorkspace } from '@/components/WorkspaceProvider';
 import { ProtectedDocumentModal } from '@/components/ProtectedDocumentModal';
 import { Employee360Panel } from '@/components/Employee360Panel';
+import { SlideOverSheet } from '@/components/SlideOverSheet';
+import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
 
 const DOC_CATEGORY_LABELS: Record<HrDocumentCategory, string> = {
   CONTRACT: 'Hợp đồng lao động',
-  CONTRACT_ADDENDUM: 'Phụ lục hợp đồng (PLHĐ)',
+  CONTRACT_ADDENDUM: 'Phụ lục hợp đồng',
   CONTRACT_RENEWAL: 'Gia hạn hợp đồng',
   SALARY_DECISION: 'Quyết định tăng lương',
   APPOINTMENT_DECISION: 'Quyết định bổ nhiệm',
@@ -52,7 +59,8 @@ export default function EmployeesPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [missingDocsOnly, setMissingDocsOnly] = useState(false);
 
-  const [showAdd, setShowAdd] = useState(false);
+  const [showAddSheet, setShowAddSheet] = useState(false);
+  const [showUploadSheet, setShowUploadSheet] = useState(false);
   const [transferTarget, setTransferTarget] = useState<any>(null);
   const [drawerEmpId, setDrawerEmpId] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<any>(null);
@@ -118,6 +126,22 @@ export default function EmployeesPage() {
   const departments = hrData?.departments ?? [];
   const documentVault = docVault ?? { canDownloadRaw: false, documents: [], complianceAlerts: [] };
 
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    departmentFilter !== 'ALL' ||
+    contractFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    missingDocsOnly;
+
+  function resetFilters() {
+    setSearch('');
+    setDepartmentFilter('ALL');
+    setContractFilter('ALL');
+    setStatusFilter('ALL');
+    setMissingDocsOnly(false);
+    setPage(1);
+  }
+
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
     try {
@@ -133,7 +157,7 @@ export default function EmployeesPage() {
           departmentId: form.departmentId || departments[0]?.id || '',
         }),
       });
-      toast.success(`Đã tiếp nhận ${form.lastName} ${form.firstName} và đẩy sự kiện SSO Outbox.`);
+      toast.success(`Đã thêm nhân viên ${form.lastName} ${form.firstName} thành công.`);
       setForm({
         legalEntityId: '',
         departmentId: '',
@@ -153,7 +177,7 @@ export default function EmployeesPage() {
         bankAccountNumber: '',
         bankBranch: '',
       });
-      setShowAdd(false);
+      setShowAddSheet(false);
       await queryClient.invalidateQueries({ queryKey: ['employees'] });
       await queryClient.invalidateQueries({ queryKey: ['overview'] });
     } catch (err) {
@@ -178,7 +202,7 @@ export default function EmployeesPage() {
           }),
         },
       );
-      toast.success(`Import Excel hoàn tất: ${res.importedCount} nhân sự mới (${res.errorCount} dòng lỗi).`);
+      toast.success(`Đã nhập ${res.importedCount} nhân sự từ Excel${res.errorCount > 0 ? ` (${res.errorCount} dòng chưa hợp lệ)` : ''}.`);
       e.target.value = '';
       await queryClient.invalidateQueries({ queryKey: ['employees'] });
     } catch (err) {
@@ -206,8 +230,9 @@ export default function EmployeesPage() {
           contentBase64: base64,
         }),
       });
-      toast.success(`Đã mã hóa AES-256-GCM và lưu tệp ${file.name} lên RustFS S3.`);
+      toast.success(`Đã lưu bảo mật tài liệu "${file.name}".`);
       e.target.value = '';
+      setShowUploadSheet(false);
       await queryClient.invalidateQueries({ queryKey: ['documents'] });
       await queryClient.invalidateQueries({ queryKey: ['employees'] });
     } catch (err) {
@@ -218,64 +243,70 @@ export default function EmployeesPage() {
   }
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
-          <TabBtn active={tab === 'directory'} onClick={() => setTab('directory')} icon={Users}>
-            Nhân sự ({pagination.total})
-          </TabBtn>
-          <TabBtn active={tab === 'org'} onClick={() => setTab('org')} icon={Building2}>
-            Sơ đồ Tổ chức ({departments.length})
-          </TabBtn>
-          <TabBtn active={tab === 'vault'} onClick={() => setTab('vault')} icon={FileLock2}>
-            Kho Hồ sơ Mã hóa ({documentVault.documents.length})
-            {documentVault.complianceAlerts.length > 0 && (
-              <span
-                className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
-                style={{ background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
-              >
-                {documentVault.complianceAlerts.length} thiếu
-              </span>
+    <div className="space-y-6">
+      <PageHeader
+        title="Nhân sự & Hồ sơ"
+        description="Tra cứu thông tin nhân viên, sơ đồ phòng ban và kho tài liệu hợp đồng."
+        actions={
+          <>
+            {tab === 'vault' ? (
+              <button type="button" onClick={() => setShowUploadSheet(true)} className="btn-primary">
+                <Upload className="h-4 w-4" />
+                Tải hồ sơ lên
+              </button>
+            ) : (
+              <>
+                <label className="btn-secondary cursor-pointer">
+                  <FileSpreadsheet className="h-4 w-4" style={{ color: 'var(--status-success)' }} />
+                  Nhập Excel
+                  <input type="file" accept=".xlsx" className="hidden" onChange={handleExcelImport} />
+                </label>
+                <button type="button" onClick={() => setShowAddSheet(true)} className="btn-primary">
+                  <Plus className="h-4 w-4" />
+                  Thêm nhân viên
+                </button>
+              </>
             )}
-          </TabBtn>
-        </div>
+          </>
+        }
+      />
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label
-            className="pressable inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium"
-            style={{ background: 'var(--surface-elevated)', boxShadow: 'var(--shadow-card)' }}
-          >
-            <FileSpreadsheet className="h-4 w-4" style={{ color: 'var(--status-success)' }} />
-            Import Excel NV
-            <input type="file" accept=".xlsx" className="hidden" onChange={handleExcelImport} />
-          </label>
-          <button
-            type="button"
-            onClick={() => setShowAdd((v) => !v)}
-            className="pressable inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium text-white"
-            style={{ background: 'var(--accent-primary)' }}
-          >
-            <Plus className="h-4 w-4" />
-            Thêm nhân sự
-          </button>
-        </div>
+      {/* Segmented Control */}
+      <div className="inline-flex flex-wrap rounded-xl p-1" style={{ background: 'var(--surface-subtle)' }}>
+        <TabBtn active={tab === 'directory'} onClick={() => setTab('directory')} icon={Users}>
+          Danh sách ({pagination.total})
+        </TabBtn>
+        <TabBtn active={tab === 'org'} onClick={() => setTab('org')} icon={Building2}>
+          Sơ đồ phòng ban ({departments.length})
+        </TabBtn>
+        <TabBtn active={tab === 'vault'} onClick={() => setTab('vault')} icon={FileLock2}>
+          Hồ sơ & Giấy tờ ({documentVault.documents.length})
+          {documentVault.complianceAlerts.length > 0 && (
+            <span
+              className="tabular-nums rounded-full px-1.5 py-0.5 text-[11px] font-semibold"
+              style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
+            >
+              {documentVault.complianceAlerts.length} thiếu
+            </span>
+          )}
+        </TabBtn>
       </div>
 
-      {/* Advanced Multi-Filter Bar for 500-2,000+ employees */}
+      {/* Directory Filter Bar */}
       {tab === 'directory' && (
         <div className="apple-card flex flex-wrap items-center gap-2.5 p-3.5">
           <div
-            className="flex min-w-[210px] flex-1 items-center gap-2 rounded-xl px-3 py-1.5"
+            className="flex min-h-[42px] min-w-[220px] flex-1 items-center gap-2 rounded-xl px-3"
             style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-hairline)' }}
           >
-            <Search className="h-4 w-4" style={{ color: 'var(--ink-tertiary)' }} />
+            <Search className="h-4 w-4 shrink-0" style={{ color: 'var(--ink-tertiary)' }} />
             <input
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Tìm mã NV, họ tên, email, chức danh..."
+              placeholder="Tìm tên, mã nhân viên, email hoặc chức danh..."
               className="w-full bg-transparent text-sm outline-none"
             />
           </div>
@@ -285,10 +316,10 @@ export default function EmployeesPage() {
               setDepartmentFilter(e.target.value);
               setPage(1);
             }}
-            className="rounded-xl px-3 py-1.5 text-xs outline-none"
+            className="min-h-[42px] rounded-xl px-3 text-sm outline-none"
             style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
           >
-            <option value="ALL">Tất cả Phòng ban</option>
+            <option value="ALL">Tất cả phòng ban</option>
             {departments.map((d: any) => (
               <option key={d.id} value={d.id}>{d.name}</option>
             ))}
@@ -299,13 +330,13 @@ export default function EmployeesPage() {
               setContractFilter(e.target.value);
               setPage(1);
             }}
-            className="rounded-xl px-3 py-1.5 text-xs outline-none"
+            className="min-h-[42px] rounded-xl px-3 text-sm outline-none"
             style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
           >
-            <option value="ALL">Mọi loại HĐ</option>
+            <option value="ALL">Mọi hợp đồng</option>
             <option value="PROBATION">Thử việc</option>
-            <option value="FIXED_TERM_12M">HĐ 12 tháng</option>
-            <option value="FIXED_TERM_36M">HĐ 36 tháng</option>
+            <option value="FIXED_TERM_12M">Hợp đồng 12 tháng</option>
+            <option value="FIXED_TERM_36M">Hợp đồng 36 tháng</option>
             <option value="INDEFINITE">Không xác định thời hạn</option>
           </select>
           <select
@@ -314,14 +345,20 @@ export default function EmployeesPage() {
               setStatusFilter(e.target.value);
               setPage(1);
             }}
-            className="rounded-xl px-3 py-1.5 text-xs outline-none"
+            className="min-h-[42px] rounded-xl px-3 text-sm outline-none"
             style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}
           >
             <option value="ALL">Mọi trạng thái</option>
-            <option value="ACTIVE">Đang làm việc (ACTIVE)</option>
-            <option value="TERMINATED">Đã nghỉ việc (TERMINATED)</option>
+            <option value="ACTIVE">Đang làm việc</option>
+            <option value="TERMINATED">Đã nghỉ việc</option>
           </select>
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium" style={{ background: missingDocsOnly ? 'var(--status-warning-bg)' : 'var(--surface-canvas)', color: missingDocsOnly ? 'var(--status-warning)' : 'var(--ink-secondary)' }}>
+          <label
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl px-3 text-xs font-medium"
+            style={{
+              background: missingDocsOnly ? 'var(--status-warning-bg)' : 'var(--surface-canvas)',
+              color: missingDocsOnly ? 'var(--status-warning)' : 'var(--ink-secondary)',
+            }}
+          >
             <input
               type="checkbox"
               checked={missingDocsOnly}
@@ -330,130 +367,133 @@ export default function EmployeesPage() {
                 setPage(1);
               }}
             />
-            Thiếu hồ sơ bắt buộc
+            Thiếu giấy tờ
           </label>
-        </div>
-      )}
-
-      {/* Add Employee Form */}
-      {showAdd && (
-        <form onSubmit={handleAdd} className="apple-card grid gap-3 p-5 sm:grid-cols-3">
-          <div className="flex items-center justify-between sm:col-span-3">
-            <h3 className="text-sm font-semibold">Tiếp nhận nhân sự mới (Tự động đồng bộ SSO Outbox)</h3>
-            <button type="button" onClick={() => setShowAdd(false)} className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>
-              Đóng
+          {hasActiveFilters && (
+            <button type="button" onClick={resetFilters} className="btn-secondary min-h-[42px] px-3 text-xs">
+              Xóa bộ lọc
             </button>
-          </div>
-          <input required placeholder="Mã nhân viên *" value={form.employeeCode} onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required placeholder="Họ và tên đệm *" value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required placeholder="Tên *" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required type="email" placeholder="Email công ty *" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="validated-input rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required placeholder="Chức danh *" value={form.jobTitle} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required type="number" min={1000000} placeholder="Lương cơ bản (VND) *" value={form.baseSalaryVnd} onChange={(e) => setForm({ ...form, baseSalaryVnd: e.target.value })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input type="number" min={0} placeholder="Lương đóng BH (để trống = theo trần)" value={form.insuranceSalaryVnd} onChange={(e) => setForm({ ...form, insuranceSalaryVnd: e.target.value })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input type="number" min={0} placeholder="Phụ cấp chịu thuế (VND)" value={form.taxableAllowanceVnd} onChange={(e) => setForm({ ...form, taxableAllowanceVnd: e.target.value })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input type="number" min={0} placeholder="Phụ cấp miễn thuế (VND)" value={form.nonTaxableAllowanceVnd} onChange={(e) => setForm({ ...form, nonTaxableAllowanceVnd: e.target.value })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required pattern="\d{9,12}" maxLength={12} placeholder="Số CCCD/CMND (9–12 số) *" value={form.nationalId} onChange={(e) => setForm({ ...form, nationalId: e.target.value })} className="validated-input tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required pattern="0\d{9,10}" placeholder="Số điện thoại VN *" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="validated-input tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input placeholder="Số TK ngân hàng (UNC)" value={form.bankAccountNumber} onChange={(e) => setForm({ ...form, bankAccountNumber: e.target.value })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <select value={form.bankName} onChange={(e) => setForm({ ...form, bankName: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}>
-            <option value="VCB">Vietcombank (VCB)</option>
-            <option value="TCB">Techcombank (TCB)</option>
-            <option value="BIDV">BIDV</option>
-            <option value="ACB">ACB</option>
-            <option value="VPB">VPBank</option>
-            <option value="MB">MB Bank</option>
-          </select>
-          <input placeholder="Chi nhánh ngân hàng" value={form.bankBranch} onChange={(e) => setForm({ ...form, bankBranch: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <select value={form.contractType} onChange={(e) => setForm({ ...form, contractType: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}>
-            <option value="PROBATION">Thử việc</option>
-            <option value="FIXED_TERM_12M">HĐ 12 tháng</option>
-            <option value="FIXED_TERM_36M">HĐ 36 tháng</option>
-            <option value="INDEFINITE">Không xác định thời hạn</option>
-          </select>
-          <select value={form.legalEntityId || legalEntities[0]?.id || ''} onChange={(e) => setForm({ ...form, legalEntityId: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}>
-            {legalEntities.map((le) => <option key={le.id} value={le.id}>{le.name}</option>)}
-          </select>
-          <select value={form.departmentId || departments[0]?.id || ''} onChange={(e) => setForm({ ...form, departmentId: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}>
-            {departments.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
-          </select>
-          <button type="submit" className="pressable rounded-xl px-4 py-2 text-sm font-medium text-white" style={{ background: 'var(--accent-primary)' }}>
-            Lưu hồ sơ & Đẩy SSO
-          </button>
-        </form>
+          )}
+        </div>
       )}
 
       {/* Paginated Directory */}
       {tab === 'directory' && (
         isLoading ? (
           <TableSkeleton rows={6} />
+        ) : employees.length === 0 ? (
+          <div className="apple-card flex flex-col items-center justify-center gap-3 py-14 text-center">
+            <Users className="h-8 w-8 opacity-40" />
+            <div>
+              <p className="text-base font-semibold">
+                {hasActiveFilters ? 'Không tìm thấy nhân viên phù hợp' : 'Chưa có nhân viên nào'}
+              </p>
+              <p className="mt-1 text-sm" style={{ color: 'var(--ink-secondary)' }}>
+                {hasActiveFilters
+                  ? 'Thử thay đổi từ khóa tìm kiếm hoặc bỏ bớt bộ lọc.'
+                  : 'Bắt đầu bằng cách thêm nhân viên đầu tiên hoặc nhập nhanh từ file Excel.'}
+              </p>
+            </div>
+            {hasActiveFilters ? (
+              <button type="button" onClick={resetFilters} className="btn-secondary">
+                Xóa bộ lọc
+              </button>
+            ) : (
+              <button type="button" onClick={() => setShowAddSheet(true)} className="btn-primary">
+                <Plus className="h-4 w-4" />
+                Thêm nhân viên đầu tiên
+              </button>
+            )}
+          </div>
         ) : (
           <div className="apple-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="border-b text-xs uppercase tracking-[0.04em]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
-                    <th className="px-4 py-3 font-semibold">Nhân sự (Bấm xem 360°)</th>
-                    <th className="px-4 py-3 font-semibold">Pháp nhân / Phòng ban</th>
-                    <th className="px-4 py-3 font-semibold">Vai trò & Trạng thái</th>
-                    <th className="px-4 py-3 font-semibold">Hợp đồng & Lương</th>
-                    <th className="px-4 py-3 font-semibold text-right">Thao tác</th>
+                  <tr className="border-b text-xs font-medium" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
+                    <th className="px-5 py-3.5">Nhân viên</th>
+                    <th className="px-4 py-3.5">Đơn vị & Phòng ban</th>
+                    <th className="px-4 py-3.5">Chức danh & Trạng thái</th>
+                    <th className="px-4 py-3.5">Hợp đồng & Lương</th>
+                    <th className="px-5 py-3.5 text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
                   {employees.map((emp: any) => (
-                    <tr key={emp.id} className="border-b transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]" style={{ borderColor: 'var(--border-hairline)' }}>
-                      <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => setDrawerEmpId(emp.id)}
-                          className="text-left font-medium hover:underline"
-                          style={{ color: 'var(--accent-primary)' }}
-                        >
+                    <tr
+                      key={emp.id}
+                      onClick={() => setDrawerEmpId(emp.id)}
+                      className="cursor-pointer border-b transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                      style={{ borderColor: 'var(--border-hairline)' }}
+                    >
+                      <td className="px-5 py-3.5">
+                        <div className="font-semibold" style={{ color: 'var(--accent-primary)' }}>
                           {emp.fullName}
-                        </button>
-                        <div className="text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                        </div>
+                        <div className="mt-0.5 text-xs tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
                           {emp.employeeCode} · {emp.email}
                         </div>
                         {!emp.isDocCompliant && (
-                          <span className="mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold" style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}>
-                            Thiếu {emp.missingDocCategories.length} hồ sơ bắt buộc
+                          <span
+                            className="mt-1.5 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium"
+                            style={{ background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }}
+                          >
+                            Thiếu {emp.missingDocCategories.length} giấy tờ
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3">
-                        <span className="inline-block rounded-md px-2 py-0.5 text-xs font-medium" style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}>
+                      <td className="px-4 py-3.5">
+                        <span
+                          className="inline-block rounded-md px-2 py-0.5 text-xs font-medium"
+                          style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+                        >
                           {emp.legalEntityCode}
                         </span>
-                        <div className="mt-0.5 text-xs" style={{ color: 'var(--ink-secondary)' }}>{emp.departmentName}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="text-xs font-medium">{ROLE_LABELS[emp.role] ?? emp.role}</div>
-                        <div className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>{emp.jobTitle} · {emp.status}</div>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="tabular-nums font-medium">
-                          {emp.contract && emp.contract.baseSalaryVnd > 0 ? formatVnd(emp.contract.baseSalaryVnd) : 'Bảo mật'}
-                        </div>
-                        <div className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
-                          {emp.contract ? CONTRACT_LABELS[emp.contract.contractType] ?? emp.contract.contractType : 'Chưa có HĐ'}
+                        <div className="mt-1 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                          {emp.departmentName}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <Link
-                            href={`/employees/${emp.id}`}
-                            className="pressable rounded-lg px-2.5 py-1 text-xs font-medium"
-                            style={{ background: 'var(--surface-subtle)' }}
+                      <td className="px-4 py-3.5">
+                        <div className="text-sm font-medium">{emp.jobTitle}</div>
+                        <div className="mt-1 flex items-center gap-2">
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                            style={{
+                              background: emp.status === 'ACTIVE' ? 'var(--status-success-bg)' : 'var(--status-danger-bg)',
+                              color: emp.status === 'ACTIVE' ? 'var(--status-success)' : 'var(--status-danger)',
+                            }}
                           >
-                            Hồ sơ 360°
-                          </Link>
+                            {EMPLOYEE_STATUS_LABELS[emp.status] ?? emp.status}
+                          </span>
+                          <span className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>
+                            {ROLE_LABELS[emp.role] ?? emp.role}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="tabular-nums font-semibold">
+                          {emp.contract && emp.contract.baseSalaryVnd > 0 ? formatVnd(emp.contract.baseSalaryVnd) : 'Riêng tư'}
+                        </div>
+                        <div className="mt-0.5 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                          {emp.contract ? CONTRACT_LABELS[emp.contract.contractType] ?? emp.contract.contractType : 'Chưa có hợp đồng'}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setDrawerEmpId(emp.id)}
+                            className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
+                          >
+                            Xem hồ sơ
+                          </button>
                           {legalEntities.length > 1 && emp.status === 'ACTIVE' && (
                             <button
                               type="button"
                               onClick={() => setTransferTarget(emp)}
-                              className="pressable inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium"
+                              className="pressable flex h-9 w-9 items-center justify-center rounded-xl"
                               style={{ background: 'var(--surface-subtle)' }}
+                              title="Điều chuyển công ty thành viên"
                             >
                               <ArrowRightLeft className="h-3.5 w-3.5" />
                             </button>
@@ -466,18 +506,16 @@ export default function EmployeesPage() {
               </table>
             </div>
 
-            {/* Server-side Pagination Controls */}
-            <div className="flex items-center justify-between border-t px-4 py-3 text-xs" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-secondary)' }}>
+            <div className="flex items-center justify-between border-t px-5 py-3.5 text-xs" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-secondary)' }}>
               <span className="tabular-nums">
-                Trang {pagination.page} / {pagination.totalPages} · Tổng {pagination.total} nhân sự
+                Trang {pagination.page} / {pagination.totalPages} · {pagination.total} nhân viên
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={pagination.page <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="pressable inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium disabled:opacity-40"
-                  style={{ background: 'var(--surface-subtle)' }}
+                  className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" /> Trước
                 </button>
@@ -485,8 +523,7 @@ export default function EmployeesPage() {
                   type="button"
                   disabled={pagination.page >= pagination.totalPages}
                   onClick={() => setPage((p) => p + 1)}
-                  className="pressable inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium disabled:opacity-40"
-                  style={{ background: 'var(--surface-subtle)' }}
+                  className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
                 >
                   Sau <ChevronRight className="h-3.5 w-3.5" />
                 </button>
@@ -502,18 +539,32 @@ export default function EmployeesPage() {
           {legalEntities.map((le) => {
             const leDepts = departments.filter((d: any) => d.legalEntityId === le.id);
             return (
-              <div key={le.id} className="apple-card p-5">
-                <span className="text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--accent-primary)' }}>{le.code}</span>
-                <h3 className="text-base font-semibold">{le.name}</h3>
+              <div key={le.id} className="apple-card p-6">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-base font-semibold">{le.name}</h3>
+                  <span className="rounded-md px-2 py-0.5 text-xs font-medium" style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}>
+                    {le.code}
+                  </span>
+                </div>
                 <div className="mt-4 space-y-2">
-                  {leDepts.map((dept: any) => (
-                    <div key={dept.id} className="flex items-center justify-between rounded-xl px-3.5 py-2.5" style={{ background: 'var(--surface-canvas)', marginLeft: dept.parentId ? '1.25rem' : 0 }}>
-                      <div>
-                        <span className="text-xs font-semibold" style={{ color: 'var(--ink-tertiary)' }}>{dept.code}</span>
-                        <p className="text-sm font-medium">{dept.name}</p>
+                  {leDepts.length === 0 ? (
+                    <p className="py-4 text-sm" style={{ color: 'var(--ink-tertiary)' }}>
+                      Chưa có phòng ban nào. Bạn có thể tạo phòng ban trong mục Cài đặt.
+                    </p>
+                  ) : (
+                    leDepts.map((dept: any) => (
+                      <div
+                        key={dept.id}
+                        className="flex items-center justify-between rounded-xl px-4 py-3"
+                        style={{ background: 'var(--surface-canvas)', marginLeft: dept.parentId ? '1.25rem' : 0 }}
+                      >
+                        <div>
+                          <p className="text-sm font-medium">{dept.name}</p>
+                          <span className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>Mã: {dept.code}</span>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ))
+                  )}
                 </div>
               </div>
             );
@@ -521,25 +572,33 @@ export default function EmployeesPage() {
         </div>
       )}
 
-      {/* Encrypted Document Vault Tab */}
+      {/* Document Vault Tab */}
       {tab === 'vault' && (
         <div className="space-y-5">
           {documentVault.complianceAlerts.length > 0 ? (
-            <div className="apple-card p-5" style={{ borderLeft: '4px solid var(--status-warning)' }}>
+            <div className="apple-card p-5">
               <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--status-warning)' }}>
                 <AlertTriangle className="h-4 w-4" />
-                Cảnh báo Kiểm tra Hồ sơ Tự động: {documentVault.complianceAlerts.length} nhân sự thiếu tệp bắt buộc
+                {documentVault.complianceAlerts.length} nhân viên chưa nộp đủ giấy tờ bắt buộc
               </div>
               <div className="mt-3 space-y-2">
                 {documentVault.complianceAlerts.map((alert: any) => (
-                  <div key={alert.employeeId} className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-xs" style={{ background: 'var(--surface-canvas)' }}>
-                    <Link href={`/employees/${alert.employeeId}`} className="font-semibold hover:underline">
-                      {alert.employeeName} ({alert.employeeCode})
+                  <div
+                    key={alert.employeeId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-3 text-xs"
+                    style={{ background: 'var(--surface-canvas)' }}
+                  >
+                    <Link href={`/employees/${alert.employeeId}`} className="text-sm font-semibold hover:underline">
+                      {alert.employeeName} <span className="font-normal opacity-70">({alert.employeeCode})</span>
                     </Link>
                     <div className="flex flex-wrap gap-1.5">
                       {alert.missingCategories.map((cat: HrDocumentCategory) => (
-                        <span key={cat} className="rounded-md px-2 py-0.5 font-medium" style={{ background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}>
-                          Thiếu: {DOC_CATEGORY_LABELS[cat]}
+                        <span
+                          key={cat}
+                          className="rounded-full px-2.5 py-0.5 font-medium"
+                          style={{ background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }}
+                        >
+                          Thiếu {DOC_CATEGORY_LABELS[cat]}
                         </span>
                       ))}
                     </div>
@@ -548,91 +607,77 @@ export default function EmployeesPage() {
               </div>
             </div>
           ) : (
-            <div className="apple-card flex items-center gap-2 p-4 text-sm font-medium" style={{ color: 'var(--status-success)' }}>
-              <ShieldCheck className="h-4 w-4" /> Toàn bộ nhân sự đã đủ tệp hồ sơ bắt buộc.
+            <div className="apple-card flex items-center gap-2.5 p-4 text-sm font-medium" style={{ color: 'var(--status-success)' }}>
+              <ShieldCheck className="h-4 w-4" /> Tất cả nhân viên đã hoàn thiện đầy đủ hồ sơ bắt buộc.
             </div>
           )}
-
-          <div className="apple-card p-5">
-            <h3 className="text-sm font-semibold">Upload Hồ sơ mềm (PDF / Word .doc, .docx) — Mã hóa AES-256-GCM + Vault KMS</h3>
-            <p className="mt-0.5 text-xs" style={{ color: 'var(--ink-secondary)' }}>
-              Kiểm tra magic-bytes nhị phân, giới hạn 10MB, lưu trên RustFS S3. Người xem không có quyền HR chỉ thấy ảnh PNG đóng dấu Watermark động từ server.
-            </p>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <select value={uploadEmpId || employees[0]?.id || ''} onChange={(e) => setUploadEmpId(e.target.value)} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}>
-                {employees.map((e: any) => <option key={e.id} value={e.id}>{e.employeeCode} — {e.fullName}</option>)}
-              </select>
-              <select value={uploadCategory} onChange={(e) => setUploadCategory(e.target.value as HrDocumentCategory)} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}>
-                {(Object.keys(DOC_CATEGORY_LABELS) as HrDocumentCategory[]).map((cat) => (
-                  <option key={cat} value={cat}>{DOC_CATEGORY_LABELS[cat]}</option>
-                ))}
-              </select>
-              <label className="pressable inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-medium text-white" style={{ background: 'var(--accent-primary)' }}>
-                <Upload className="h-4 w-4" />
-                {uploadBusy ? 'Đang mã hóa...' : 'Chọn file PDF / Word'}
-                <input type="file" accept=".pdf,.doc,.docx" className="hidden" onChange={handleDocUpload} disabled={uploadBusy} />
-              </label>
-            </div>
-          </div>
 
           <div className="apple-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="border-b text-xs uppercase tracking-[0.04em]" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
-                    <th className="px-4 py-3">Nhân sự</th>
-                    <th className="px-4 py-3">Loại hồ sơ</th>
-                    <th className="px-4 py-3">Tên tệp & Mã hóa</th>
-                    <th className="px-4 py-3 text-right">Truy cập bảo vệ</th>
+                  <tr className="border-b text-xs font-medium" style={{ borderColor: 'var(--border-hairline)', color: 'var(--ink-tertiary)' }}>
+                    <th className="px-5 py-3.5">Nhân viên</th>
+                    <th className="px-4 py-3.5">Loại tài liệu</th>
+                    <th className="px-4 py-3.5">Tên file</th>
+                    <th className="px-5 py-3.5 text-right">Thao tác</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {documentVault.documents.map((doc: any) => (
-                    <tr key={doc.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
-                      <td className="px-4 py-3">
-                        <div className="font-medium">{doc.employeeName}</div>
-                        <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>{doc.employeeCode}</div>
-                      </td>
-                      <td className="px-4 py-3 text-xs font-medium">{DOC_CATEGORY_LABELS[doc.category as HrDocumentCategory]}</td>
-                      <td className="px-4 py-3">
-                        <div className="font-medium">{doc.fileName}</div>
-                        <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
-                          {doc.algorithm} · s3://{doc.storageBucket ?? 'qhrm-vault'} · {doc.byteLength} bytes
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const data = await apiRequest<any>(`/api/v1/core-hr/documents/${doc.id}/preview`, apiCtx);
-                                setPreviewDoc(data);
-                              } catch (err) {
-                                handleApiError(err);
-                              }
-                            }}
-                            className="pressable inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium"
-                            style={{ background: 'var(--surface-subtle)' }}
-                          >
-                            <Eye className="h-3.5 w-3.5" /> Xem PNG Watermark
-                          </button>
-                          {documentVault.canDownloadRaw && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                apiDownloadBlob(`/api/v1/core-hr/documents/${doc.id}/download`, apiCtx, doc.fileName).catch(handleApiError)
-                              }
-                              className="pressable inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-white"
-                              style={{ background: 'var(--accent-primary)' }}
-                            >
-                              <Download className="h-3.5 w-3.5" /> Tải gốc (HR)
-                            </button>
-                          )}
-                        </div>
+                  {documentVault.documents.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-5 py-10 text-center text-sm" style={{ color: 'var(--ink-tertiary)' }}>
+                        Chưa có tài liệu nào được lưu. Nhấn &ldquo;Tải hồ sơ lên&rdquo; để bắt đầu.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    documentVault.documents.map((doc: any) => (
+                      <tr key={doc.id} className="border-b" style={{ borderColor: 'var(--border-hairline)' }}>
+                        <td className="px-5 py-3.5">
+                          <div className="font-medium">{doc.employeeName}</div>
+                          <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>{doc.employeeCode}</div>
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-medium">
+                          {DOC_CATEGORY_LABELS[doc.category as HrDocumentCategory] ?? doc.category}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="font-medium">{doc.fileName}</div>
+                          <div className="text-xs tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+                            {formatFileSize(doc.byteLength)} · Lưu trữ bảo mật
+                          </div>
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const data = await apiRequest<any>(`/api/v1/core-hr/documents/${doc.id}/preview`, apiCtx);
+                                  setPreviewDoc(data);
+                                } catch (err) {
+                                  handleApiError(err);
+                                }
+                              }}
+                              className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
+                            >
+                              <Eye className="h-3.5 w-3.5" /> Xem tài liệu
+                            </button>
+                            {documentVault.canDownloadRaw && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  apiDownloadBlob(`/api/v1/core-hr/documents/${doc.id}/download`, apiCtx, doc.fileName).catch(handleApiError)
+                                }
+                                className="btn-primary min-h-[36px] px-3 py-1 text-xs"
+                              >
+                                <Download className="h-3.5 w-3.5" /> Tải bản gốc
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -640,11 +685,167 @@ export default function EmployeesPage() {
         </div>
       )}
 
-      {/* Entity Transfer Card */}
-      {transferTarget && (
-        <div className="apple-card p-5">
-          <h3 className="text-sm font-semibold">Điều chuyển liên Pháp nhân: {transferTarget.fullName}</h3>
-          <div className="mt-3 flex flex-wrap gap-2">
+      {/* Slide-Over Sheet: Add Employee */}
+      <SlideOverSheet
+        open={showAddSheet}
+        title="Thêm nhân viên mới"
+        description="Hệ thống sẽ tự động tạo hợp đồng ban đầu và đồng bộ tài khoản cho nhân viên."
+        onClose={() => setShowAddSheet(false)}
+        width="lg"
+        footer={
+          <>
+            <button type="button" onClick={() => setShowAddSheet(false)} className="btn-secondary">
+              Hủy
+            </button>
+            <button type="submit" form="add-employee-form" className="btn-primary">
+              Lưu nhân viên
+            </button>
+          </>
+        }
+      >
+        <form id="add-employee-form" onSubmit={handleAdd} className="space-y-6">
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold">1. Thông tin cá nhân</h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Mã nhân viên *">
+                <input required placeholder="VD: NV-012" value={form.employeeCode} onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} className="field-input" />
+              </Field>
+              <Field label="Email công ty *">
+                <input required type="email" placeholder="ten@congty.vn" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="field-input validated-input" />
+              </Field>
+              <Field label="Họ và tên đệm *">
+                <input required placeholder="Nguyễn Văn" value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} className="field-input" />
+              </Field>
+              <Field label="Tên *">
+                <input required placeholder="An" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} className="field-input" />
+              </Field>
+              <Field label="Số CCCD (9–12 số) *">
+                <input required pattern="\d{9,12}" maxLength={12} placeholder="079095001234" value={form.nationalId} onChange={(e) => setForm({ ...form, nationalId: e.target.value })} className="field-input validated-input tabular-nums" />
+              </Field>
+              <Field label="Số điện thoại *">
+                <input required pattern="0\d{9,10}" placeholder="0901234567" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="field-input validated-input tabular-nums" />
+              </Field>
+            </div>
+          </div>
+
+          <div className="space-y-3 border-t pt-5" style={{ borderColor: 'var(--border-hairline)' }}>
+            <h3 className="text-sm font-semibold">2. Công việc & Lương</h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {legalEntities.length > 1 && (
+                <Field label="Công ty thành viên">
+                  <select value={form.legalEntityId || legalEntities[0]?.id || ''} onChange={(e) => setForm({ ...form, legalEntityId: e.target.value })} className="field-input">
+                    {legalEntities.map((le) => <option key={le.id} value={le.id}>{le.name}</option>)}
+                  </select>
+                </Field>
+              )}
+              <Field label="Phòng ban">
+                <select value={form.departmentId || departments[0]?.id || ''} onChange={(e) => setForm({ ...form, departmentId: e.target.value })} className="field-input">
+                  {departments.map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                </select>
+              </Field>
+              <Field label="Chức danh *">
+                <input required placeholder="VD: Chuyên viên Kinh doanh" value={form.jobTitle} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} className="field-input" />
+              </Field>
+              <Field label="Loại hợp đồng">
+                <select value={form.contractType} onChange={(e) => setForm({ ...form, contractType: e.target.value })} className="field-input">
+                  <option value="PROBATION">Thử việc</option>
+                  <option value="FIXED_TERM_12M">Hợp đồng 12 tháng</option>
+                  <option value="FIXED_TERM_36M">Hợp đồng 36 tháng</option>
+                  <option value="INDEFINITE">Không xác định thời hạn</option>
+                </select>
+              </Field>
+              <Field label="Lương cơ bản (VNĐ) *">
+                <input required type="number" min={1000000} step={500000} placeholder="15000000" value={form.baseSalaryVnd} onChange={(e) => setForm({ ...form, baseSalaryVnd: e.target.value })} className="field-input tabular-nums" />
+              </Field>
+              <Field label="Lương đóng bảo hiểm (để trống = tự động)">
+                <input type="number" min={0} step={500000} placeholder="Tự động theo quy định" value={form.insuranceSalaryVnd} onChange={(e) => setForm({ ...form, insuranceSalaryVnd: e.target.value })} className="field-input tabular-nums" />
+              </Field>
+              <Field label="Phụ cấp chịu thuế (VNĐ)">
+                <input type="number" min={0} step={100000} value={form.taxableAllowanceVnd} onChange={(e) => setForm({ ...form, taxableAllowanceVnd: e.target.value })} className="field-input tabular-nums" />
+              </Field>
+              <Field label="Phụ cấp miễn thuế (VNĐ)">
+                <input type="number" min={0} step={100000} value={form.nonTaxableAllowanceVnd} onChange={(e) => setForm({ ...form, nonTaxableAllowanceVnd: e.target.value })} className="field-input tabular-nums" />
+              </Field>
+            </div>
+          </div>
+
+          <div className="space-y-3 border-t pt-5" style={{ borderColor: 'var(--border-hairline)' }}>
+            <h3 className="text-sm font-semibold">3. Tài khoản nhận lương (tuỳ chọn)</h3>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Ngân hàng">
+                <select value={form.bankName} onChange={(e) => setForm({ ...form, bankName: e.target.value })} className="field-input">
+                  <option value="VCB">Vietcombank</option>
+                  <option value="TCB">Techcombank</option>
+                  <option value="BIDV">BIDV</option>
+                  <option value="ACB">ACB</option>
+                  <option value="VPB">VPBank</option>
+                  <option value="MB">MB Bank</option>
+                </select>
+              </Field>
+              <Field label="Số tài khoản">
+                <input placeholder="Nhập số tài khoản" value={form.bankAccountNumber} onChange={(e) => setForm({ ...form, bankAccountNumber: e.target.value })} className="field-input tabular-nums" />
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label="Chi nhánh">
+                  <input placeholder="VD: Chi nhánh TP.HCM" value={form.bankBranch} onChange={(e) => setForm({ ...form, bankBranch: e.target.value })} className="field-input" />
+                </Field>
+              </div>
+            </div>
+          </div>
+        </form>
+      </SlideOverSheet>
+
+      {/* Slide-Over Sheet: Upload Document */}
+      <SlideOverSheet
+        open={showUploadSheet}
+        title="Tải hồ sơ lên"
+        description="Hỗ trợ file PDF và Word (.doc, .docx) tối đa 10 MB. Tài liệu được bảo vệ tự động."
+        onClose={() => setShowUploadSheet(false)}
+        width="md"
+      >
+        <div className="space-y-4">
+          <Field label="Chọn nhân viên">
+            <select
+              value={uploadEmpId || employees[0]?.id || ''}
+              onChange={(e) => setUploadEmpId(e.target.value)}
+              className="field-input"
+            >
+              {employees.map((e: any) => (
+                <option key={e.id} value={e.id}>
+                  {e.employeeCode} — {e.fullName}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Loại giấy tờ">
+            <select
+              value={uploadCategory}
+              onChange={(e) => setUploadCategory(e.target.value as HrDocumentCategory)}
+              className="field-input"
+            >
+              {(Object.keys(DOC_CATEGORY_LABELS) as HrDocumentCategory[]).map((cat) => (
+                <option key={cat} value={cat}>{DOC_CATEGORY_LABELS[cat]}</option>
+              ))}
+            </select>
+          </Field>
+          <label className="btn-primary w-full cursor-pointer py-3">
+            <Upload className="h-4 w-4" />
+            {uploadBusy ? 'Đang tải lên...' : 'Chọn file PDF hoặc Word từ máy tính'}
+            <input type="file" accept=".pdf,.doc,.docx" className="hidden" onChange={handleDocUpload} disabled={uploadBusy} />
+          </label>
+        </div>
+      </SlideOverSheet>
+
+      {/* Slide-Over Sheet: Entity Transfer */}
+      <SlideOverSheet
+        open={Boolean(transferTarget)}
+        title="Điều chuyển đơn vị công tác"
+        description={transferTarget ? `Chọn công ty thành viên mới cho ${transferTarget.fullName}` : ''}
+        onClose={() => setTransferTarget(null)}
+        width="md"
+      >
+        {transferTarget && (
+          <div className="space-y-2.5">
             {legalEntities
               .filter((le) => le.id !== transferTarget.legalEntityId)
               .map((le) => {
@@ -653,6 +854,7 @@ export default function EmployeesPage() {
                   <button
                     key={le.id}
                     type="button"
+                    disabled={!targetDept}
                     onClick={async () => {
                       if (!targetDept) return;
                       try {
@@ -671,46 +873,45 @@ export default function EmployeesPage() {
                         handleApiError(err);
                       }
                     }}
-                    className="pressable rounded-xl px-3.5 py-2 text-xs font-medium text-white"
-                    style={{ background: 'var(--accent-primary)' }}
+                    className="apple-card-interactive pressable flex w-full items-center justify-between p-4 text-left disabled:opacity-50"
                   >
-                    Chuyển sang {le.name}
+                    <div>
+                      <p className="text-sm font-semibold">{le.name}</p>
+                      <p className="text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                        {targetDept ? `Phòng tiếp nhận: ${targetDept.name}` : 'Chưa có phòng ban để tiếp nhận'}
+                      </p>
+                    </div>
+                    <ArrowRightLeft className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
                   </button>
                 );
               })}
-            <button type="button" onClick={() => setTransferTarget(null)} className="pressable rounded-xl px-3.5 py-2 text-xs font-medium" style={{ background: 'var(--surface-subtle)' }}>
-              Hủy
-            </button>
           </div>
-        </div>
-      )}
+        )}
+      </SlideOverSheet>
 
-      {/* Slide-Over Employee 360° Drawer */}
-      {drawerEmpId && (
-        <div
-          className="fixed inset-0 z-40 flex justify-end"
-          style={{ background: 'var(--surface-scrim)', backdropFilter: 'blur(4px)' }}
-          onClick={() => setDrawerEmpId(null)}
-        >
-          <aside
-            className="apple-sheet h-full w-full max-w-2xl overflow-y-auto p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--accent-primary)' }}>
-                Hồ sơ Nhân sự 360°
-              </span>
-              <button type="button" onClick={() => setDrawerEmpId(null)} className="rounded-lg p-1" style={{ color: 'var(--ink-tertiary)' }}>
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <Employee360Panel employeeId={drawerEmpId} compact />
-          </aside>
-        </div>
-      )}
+      {/* Slide-Over Sheet: Employee 360° Profile */}
+      <SlideOverSheet
+        open={Boolean(drawerEmpId)}
+        title="Hồ sơ nhân viên"
+        onClose={() => setDrawerEmpId(null)}
+        width="xl"
+      >
+        {drawerEmpId && <Employee360Panel employeeId={drawerEmpId} compact />}
+      </SlideOverSheet>
 
       <ProtectedDocumentModal doc={previewDoc} apiCtx={apiCtx} onClose={() => setPreviewDoc(null)} />
     </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="block space-y-1.5">
+      <span className="text-xs font-medium" style={{ color: 'var(--ink-secondary)' }}>
+        {label}
+      </span>
+      {children}
+    </label>
   );
 }
 
@@ -729,7 +930,7 @@ function TabBtn({
     <button
       type="button"
       onClick={onClick}
-      className="pressable inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
+      className="pressable inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium"
       style={{
         background: active ? 'var(--surface-elevated)' : 'transparent',
         color: active ? 'var(--ink-primary)' : 'var(--ink-secondary)',
