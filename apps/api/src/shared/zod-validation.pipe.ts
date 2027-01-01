@@ -1,9 +1,9 @@
 import { BadRequestException, Injectable, PipeTransform } from '@nestjs/common';
-import type { ZodSchema } from 'zod';
+import type { ZodType, ZodTypeDef } from 'zod';
 
 @Injectable()
 export class ZodValidationPipe<T = unknown> implements PipeTransform<unknown, T> {
-  constructor(private readonly schema: ZodSchema<T>) {}
+  constructor(private readonly schema: ZodType<T, ZodTypeDef, unknown>) {}
 
   transform(value: unknown): T {
     const parsed = this.schema.safeParse(value);
@@ -21,6 +21,6 @@ export class ZodValidationPipe<T = unknown> implements PipeTransform<unknown, T>
   }
 }
 
-export function validateWithZod<T>(schema: ZodSchema<T>, value: unknown): T {
+export function validateWithZod<T>(schema: ZodType<T, ZodTypeDef, unknown>, value: unknown): T {
   return new ZodValidationPipe(schema).transform(value);
 }

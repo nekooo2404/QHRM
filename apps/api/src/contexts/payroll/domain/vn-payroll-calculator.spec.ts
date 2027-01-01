@@ -7,6 +7,7 @@ import {
   calculateThirteenthMonthBonus,
   convertNetAssessableToTaxableIncome,
   transitionPayrollRunStatus,
+  withRegionMinWage,
 } from './vn-payroll-calculator';
 
 describe('Vietnam Payroll Engine — Gross-to-Net & Immutable Payroll Run', () => {
@@ -151,5 +152,60 @@ describe('Vietnam Payroll Engine — Gross-to-Net & Immutable Payroll Run', () =
     expect(settlement.annualPitDueVnd).toBe(6_000_000);
     expect(settlement.settlementDeltaVnd).toBe(-1_500_000);
     expect(settlement.settlementStatus).toBe('REFUNDABLE');
+  });
+
+  it('applies exact 4-zone Vietnam regional minimum wage BHTN cap (Zone III = 20 x 3,860,000 = 77,200,000)', () => {
+    const zone3Policy = withRegionMinWage(DEFAULT_VN_2025_POLICY, 'III');
+    const res = calculateGrossToNetPayslip(
+      {
+        baseSalaryVnd: 90_000_000,
+        insuranceSalaryVnd: 90_000_000,
+        taxableAllowanceVnd: 0,
+        nonTaxableAllowanceVnd: 0,
+        standardWorkDays: 22,
+        workedDays: 22,
+        paidLeaveDays: 0,
+        otWeekdayHours: 0,
+        otWeekendHours: 0,
+        otHolidayHours: 0,
+        otNightHours: 0,
+        dependentsCount: 0,
+      },
+      zone3Policy,
+    );
+
+    expect(res.employeeBhxhVnd).toBe(3_744_000);
+    expect(res.employeeBhytVnd).toBe(702_000);
+    expect(res.employeeBhtnVnd).toBe(772_000); // Capped at 20 * 3,860,000 = 77,200,000 * 1%
+  });
+
+  it('computes hand-verified Payroll Adjustments (taxable bonus, non-taxable welfare, post-tax deduction)', () => {
+    const res = calculateGrossToNetPayslip(
+      {
+        baseSalaryVnd: 20_000_000,
+        insuranceSalaryVnd: 20_000_000,
+        taxableAllowanceVnd: 0,
+        nonTaxableAllowanceVnd: 0,
+        taxableAdjustmentVnd: 5_000_000,
+        nonTaxableAdjustmentVnd: 1_000_000,
+        deductionAdjustmentVnd: 2_000_000,
+        standardWorkDays: 22,
+        workedDays: 22,
+        paidLeaveDays: 0,
+        otWeekdayHours: 0,
+        otWeekendHours: 0,
+        otHolidayHours: 0,
+        otNightHours: 0,
+        dependentsCount: 0,
+      },
+      DEFAULT_VN_2025_POLICY,
+    );
+
+    expect(res.grossIncomeVnd).toBe(26_000_000);
+    expect(res.employeeBhxhVnd).toBe(1_600_000);
+    expect(res.taxableIncomeVnd).toBe(11_900_000);
+    expect(res.pitVnd).toBe(1_035_000);
+    expect(res.deductionAdjustmentVnd).toBe(2_000_000);
+    expect(res.netPayVnd).toBe(20_865_000);
   });
 });

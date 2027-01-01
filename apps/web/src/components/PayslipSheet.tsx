@@ -18,6 +18,9 @@ export interface PayslipViewItem {
   overtimePayVnd: number;
   taxableAllowanceVnd: number;
   nonTaxableAllowanceVnd: number;
+  taxableAdjustmentVnd?: number;
+  nonTaxableAdjustmentVnd?: number;
+  deductionAdjustmentVnd?: number;
   grossIncomeVnd: number;
   employeeBhxhVnd: number;
   employeeBhytVnd: number;
@@ -116,13 +119,19 @@ export function PayslipSheet({ payslip, periodLabel, legalEntityName, onClose }:
                   <Row label="Lương tăng ca (OT)" value={formatVnd(payslip.overtimePayVnd)} />
                   <Row label="Phụ cấp chịu thuế" value={formatVnd(payslip.taxableAllowanceVnd)} />
                   <Row label="Phụ cấp miễn thuế (Ăn trưa/Đi lại)" value={formatVnd(payslip.nonTaxableAllowanceVnd)} />
+                  {(payslip.taxableAdjustmentVnd ?? 0) > 0 && (
+                    <Row label="Thưởng / Truy lĩnh chịu thuế" value={`+ ${formatVnd(payslip.taxableAdjustmentVnd ?? 0)}`} />
+                  )}
+                  {(payslip.nonTaxableAdjustmentVnd ?? 0) > 0 && (
+                    <Row label="Điều chỉnh miễn thuế" value={`+ ${formatVnd(payslip.nonTaxableAdjustmentVnd ?? 0)}`} />
+                  )}
                   <Row label="Tổng thu nhập Gross" value={formatVnd(payslip.grossIncomeVnd)} bold />
                 </div>
               </section>
 
               <section>
                 <h3 className="text-xs font-semibold uppercase tracking-[0.04em]" style={{ color: 'var(--ink-tertiary)' }}>
-                  2. Khấu trừ Bảo hiểm & Thuế TNCN (Chuẩn VN)
+                  2. Khấu trừ Bảo hiểm, Thuế TNCN & Tạm ứng (Chuẩn VN)
                 </h3>
                 <div className="mt-2 space-y-2">
                   <Row label="BHXH người lao động (8%)" value={`- ${formatVnd(payslip.employeeBhxhVnd)}`} tone="danger" />
@@ -130,6 +139,13 @@ export function PayslipSheet({ payslip, periodLabel, legalEntityName, onClose }:
                   <Row label="BHTN người lao động (1%)" value={`- ${formatVnd(payslip.employeeBhtnVnd)}`} tone="danger" />
                   <Row label="Thu nhập tính thuế TNCN" value={formatVnd(payslip.taxableIncomeVnd)} />
                   <Row label="Thuế TNCN lũy tiến 7 bậc" value={`- ${formatVnd(payslip.pitVnd)}`} tone="danger" />
+                  {(payslip.deductionAdjustmentVnd ?? 0) > 0 && (
+                    <Row
+                      label="Khấu trừ sau thuế / Thu hồi tạm ứng"
+                      value={`- ${formatVnd(payslip.deductionAdjustmentVnd ?? 0)}`}
+                      tone="danger"
+                    />
+                  )}
                 </div>
               </section>
 

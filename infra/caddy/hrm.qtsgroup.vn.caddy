@@ -1,0 +1,66 @@
+# Caddy Production Site Block for QHrm — https://hrm.qtsgroup.vn
+# Matches real QTS Edge Gateway (103.75.185.136, wg0=10.0.0.1) -> qtsserver (192.168.1.101, wg0=10.0.0.2)
+# Replace the legacy `hrm.qtsgroup.vn { reverse_proxy localhost:5175 ... }` block in /etc/caddy/Caddyfile
+# once QHrm containers are running & healthy on 10.0.0.2:3100 (web) and 10.0.0.2:4100 (api).
+
+hrm.qtsgroup.vn {
+	# Allow encrypted HR documents (.pdf/.docx) & biometric Excel uploads up to 15MB
+	request_body {
+		max_size 15MB
+	}
+
+	# Public Health Check endpoint probed by Enterprise SSO Control Plane (:443/healthz)
+	handle /healthz {
+		reverse_proxy http://10.0.0.2:3100 {
+			header_up Host hrm.qtsgroup.vn
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host hrm.qtsgroup.vn
+			header_up X-Forwarded-Port 443
+		}
+	}
+
+	# Direct NestJS API (SSO Inbound Identity Webhook, Email Bounce Webhook, API Health)
+	handle /api/v1/* {
+		reverse_proxy http://10.0.0.2:4100 {
+			header_up Host hrm.qtsgroup.vn
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host hrm.qtsgroup.vn
+			header_up X-Forwarded-Port 443
+		}
+	}
+
+	# Next.js Enterprise Web App + BFF OIDC PKCE Auth (/api/auth/*) + BFF Proxy (/api/proxy/*)
+	handle {
+		reverse_proxy http://10.0.0.2:3100 {
+			header_up Host hrm.qtsgroup.vn
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-Host hrm.qtsgroup.vn
+			header_up X-Forwarded-Port 443
+		}
+	}
+
+	@private path /api/* /_next/data/*
+	header @private {
+		Cache-Control "no-store"
+		Pragma "no-cache"
+	}
+
+	@static path /_next/static/*
+	header @static Cache-Control "public, max-age=31536000, immutable"
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		# Allow blob: & data: images for copy-protected server-watermarked PNG document viewer
+		Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline'; connect-src 'self' https://sso.qtsgroup.vn; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://sso.qtsgroup.vn"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-site"
+		-Server
+		-X-Powered-By
+	}
+
+	encode zstd gzip
+}

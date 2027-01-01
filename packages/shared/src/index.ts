@@ -1,4 +1,5 @@
 import { z } from 'zod';
+export * from './oidc-pkce';
 
 export type SystemRole =
   | 'PLATFORM_ADMIN'
@@ -106,6 +107,12 @@ export type EmailDeliveryStatus = 'QUEUED' | 'SENT' | 'FAILED' | 'BOUNCED';
 export type LeaveCategory = 'ANNUAL_PAID' | 'UNPAID' | 'SICK' | 'MATERNITY' | 'WEDDING_BEREAVEMENT';
 export type ApprovalStatus = 'PENDING_MANAGER' | 'PENDING_HR' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
 export type OutboxStatus = 'PENDING' | 'SENT' | 'RETRYING' | 'DLQ';
+export type VietnamWageRegion = 'I' | 'II' | 'III' | 'IV';
+export type AttendancePeriodStatus = 'OPEN' | 'CLOSED' | 'REOPENED';
+export type PayrollAdjustmentType = 'BONUS' | 'COMMISSION' | 'RETRO_PAY' | 'ADVANCE_RECOVERY' | 'DEDUCTION';
+export type PayrollAdjustmentDirection = 'ADDITION' | 'DEDUCTION';
+export type PayrollAdjustmentTaxTreatment = 'TAXABLE' | 'NON_TAXABLE';
+export type PayrollAdjustmentStatus = 'PENDING' | 'APPLIED' | 'CANCELLED';
 
 export interface RequestContextActor {
   userId: string;
@@ -212,20 +219,28 @@ export const createEmployeeSchema = z.object({
   role: systemRoleSchema.optional(),
   dependentsCount: z.coerce.number().int().min(0).max(20).optional(),
   baseSalaryVnd: z.coerce.number().int().min(1_000_000).max(2_000_000_000),
+  insuranceSalaryVnd: z.coerce.number().int().min(0).max(2_000_000_000).optional(),
+  taxableAllowanceVnd: z.coerce.number().int().min(0).max(500_000_000).optional(),
+  nonTaxableAllowanceVnd: z.coerce.number().int().min(0).max(500_000_000).optional(),
   contractType: contractTypeSchema,
   nationalId: z
     .string()
     .trim()
-    .regex(/^\d{9,12}$/, 'CCCD/CMND phải gồm 9–12 chữ số')
-    .optional(),
+    .regex(/^\d{9,12}$/, 'CCCD/CMND bắt buộc và phải gồm 9–12 chữ số'),
   phone: z
     .string()
     .trim()
-    .regex(/^0\d{9,10}$/, 'Số điện thoại Việt Nam phải gồm 10–11 chữ số bắt đầu bằng 0')
-    .optional(),
+    .regex(/^0\d{9,10}$/, 'Số điện thoại Việt Nam bắt buộc và phải gồm 10–11 chữ số bắt đầu bằng 0'),
   bankName: z.enum(['VCB', 'TCB', 'BIDV', 'ACB', 'VPB', 'MB', 'OTHER']).optional(),
   bankAccountNumber: z.string().trim().max(64).optional(),
   bankBranch: z.string().trim().max(120).optional(),
+});
+
+export const emailWebhookEventSchema = z.object({
+  enterpriseId: z.string().uuid(),
+  messageId: z.string().trim().min(2).max(180),
+  event: z.enum(['DELIVERED', 'BOUNCED', 'COMPLAINED']),
+  reason: z.string().trim().max(500).optional(),
 });
 
 export const transferEmployeeSchema = z.object({
@@ -321,4 +336,140 @@ export const importExcelSchema = z.object({
   contentBase64: z.string().min(4).max(14_000_000),
   vendor: z.enum(['ZKTECO', 'HIKVISION', 'RONALD_JACK', 'GENERIC']).optional(),
   legalEntityId: z.string().uuid().optional(),
+});
+
+// ============================================================================
+// Phase B: 100% Self-Service Enterprise CRUD & Period Operations Schemas
+// ============================================================================
+
+export const vietnamWageRegionSchema = z.enum(['I', 'II', 'III', 'IV']);
+
+export const createLegalEntitySchema = z.object({
+  code: z.string().trim().min(2).max(32),
+  name: z.string().trim().min(2).max(200),
+  taxCode: z.string().trim().min(10).max(32),
+  address: z.string().trim().max(500).optional(),
+  regionCode: vietnamWageRegionSchema.default('I'),
+  isDefault: z.boolean().optional(),
+});
+
+export const updateLegalEntitySchema = createLegalEntitySchema.partial();
+
+export const createDepartmentSchema = z.object({
+  legalEntityId: z.string().uuid(),
+  parentId: z.string().uuid().nullable().optional(),
+  code: z.string().trim().min(2).max(32),
+  name: z.string().trim().min(2).max(160),
+  managerEmployeeId: z.string().uuid().nullable().optional(),
+});
+
+export const updateDepartmentSchema = z.object({
+  parentId: z.string().uuid().nullable().optional(),
+  code: z.string().trim().min(2).max(32).optional(),
+  name: z.string().trim().min(2).max(160).optional(),
+  managerEmployeeId: z.string().uuid().nullable().optional(),
+});
+
+export const updateEmployeeSchema = z.object({
+  firstName: z.string().trim().min(1).max(100).optional(),
+  lastName: z.string().trim().min(1).max(100).optional(),
+  jobTitle: z.string().trim().min(2).max(140).optional(),
+  departmentId: z.string().uuid().nullable().optional(),
+  role: systemRoleSchema.optional(),
+  dependentsCount: z.coerce.number().int().min(0).max(20).optional(),
+  nationalId: z
+    .string()
+    .trim()
+    .regex(/^\d{9,12}$/, 'CCCD/CMND phải gồm 9–12 chữ số')
+    .optional(),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^0\d{9,10}$/, 'Số điện thoại Việt Nam phải gồm 10–11 chữ số bắt đầu bằng 0')
+    .optional(),
+  bankName: z.enum(['VCB', 'TCB', 'BIDV', 'ACB', 'VPB', 'MB', 'OTHER']).optional(),
+  bankAccountNumber: z.string().trim().max(64).optional(),
+  bankBranch: z.string().trim().max(120).optional(),
+});
+
+export const renewContractSchema = z.object({
+  contractNumber: z.string().trim().min(3).max(64).optional(),
+  contractType: contractTypeSchema,
+  startDate: z.string().regex(isoDateRegex),
+  endDate: z.string().regex(isoDateRegex).nullable().optional(),
+  baseSalaryVnd: z.coerce.number().int().min(1_000_000).max(2_000_000_000),
+  insuranceSalaryVnd: z.coerce.number().int().min(0).max(2_000_000_000).optional(),
+  taxableAllowanceVnd: z.coerce.number().int().min(0).max(500_000_000).optional(),
+  nonTaxableAllowanceVnd: z.coerce.number().int().min(0).max(500_000_000).optional(),
+});
+
+export const createWorkShiftSchema = z.object({
+  legalEntityId: z.string().uuid(),
+  code: z.string().trim().min(2).max(32),
+  name: z.string().trim().min(2).max(120),
+  startTime: z.string().regex(hhmmRegex),
+  endTime: z.string().regex(hhmmRegex),
+  breakMinutes: z.coerce.number().int().min(0).max(240).default(60),
+  graceMinutes: z.coerce.number().int().min(0).max(120).default(15),
+  standardHours: z.coerce.number().min(1).max(16).default(8),
+  isNightShift: z.boolean().default(false),
+  isRotating: z.boolean().default(false),
+  nightStartTime: z.string().regex(hhmmRegex).default('22:00'),
+  nightEndTime: z.string().regex(hhmmRegex).default('06:00'),
+  nightPremiumRate: z.coerce.number().min(0).max(1).default(0.3),
+});
+
+export const updateWorkShiftSchema = createWorkShiftSchema.omit({ legalEntityId: true }).partial();
+
+export const aggregateAttendancePeriodSchema = z.object({
+  legalEntityId: z.string().uuid(),
+  period: z.string().regex(/^\d{4}-\d{2}$/),
+  standardWorkDays: z.coerce.number().int().min(1).max(31).default(22),
+});
+
+export const closeAttendancePeriodSchema = z.object({
+  allowPendingOverride: z.boolean().optional(),
+});
+
+export const reopenAttendancePeriodSchema = z.object({
+  reason: z.string().trim().min(5).max(500),
+});
+
+export const taxBracketSchema = z.object({
+  upToVnd: z.coerce.number().int().positive().nullable(),
+  rate: z.coerce.number().min(0).max(1),
+});
+
+export const createStatutoryPolicySchema = z.object({
+  effectiveFrom: z.string().regex(isoDateRegex),
+  baseSalaryCapVnd: z.coerce.number().int().min(1_000_000).max(500_000_000),
+  regionalMinWageZone1Vnd: z.coerce.number().int().min(1_000_000).max(50_000_000),
+  regionalMinWageZone2Vnd: z.coerce.number().int().min(1_000_000).max(50_000_000),
+  regionalMinWageZone3Vnd: z.coerce.number().int().min(1_000_000).max(50_000_000),
+  regionalMinWageZone4Vnd: z.coerce.number().int().min(1_000_000).max(50_000_000),
+  personalDeductionVnd: z.coerce.number().int().min(0).max(100_000_000),
+  dependentDeductionVnd: z.coerce.number().int().min(0).max(50_000_000),
+  employeeBhxhRate: z.coerce.number().min(0).max(0.5),
+  employeeBhytRate: z.coerce.number().min(0).max(0.5),
+  employeeBhtnRate: z.coerce.number().min(0).max(0.5),
+  employerBhxhRate: z.coerce.number().min(0).max(0.5),
+  employerBhytRate: z.coerce.number().min(0).max(0.5),
+  employerBhtnRate: z.coerce.number().min(0).max(0.5),
+  employerKpcdRate: z.coerce.number().min(0).max(0.5),
+  taxBrackets: z.array(taxBracketSchema).min(1).max(10).optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+
+export const updateStatutoryPolicySchema = createStatutoryPolicySchema.partial();
+
+export const createPayrollAdjustmentSchema = z.object({
+  legalEntityId: z.string().uuid(),
+  employeeId: z.string().uuid(),
+  periodYear: z.coerce.number().int().min(2020).max(2100),
+  periodMonth: z.coerce.number().int().min(1).max(12),
+  adjustmentType: z.enum(['BONUS', 'COMMISSION', 'RETRO_PAY', 'ADVANCE_RECOVERY', 'DEDUCTION']),
+  direction: z.enum(['ADDITION', 'DEDUCTION']),
+  taxTreatment: z.enum(['TAXABLE', 'NON_TAXABLE']).default('TAXABLE'),
+  amountVnd: z.coerce.number().int().positive().max(2_000_000_000),
+  reason: z.string().trim().min(3).max(500),
 });

@@ -1,19 +1,26 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
 import {
+  aggregateAttendancePeriodSchema,
   checkInSchema,
   claimAttendanceSchema,
+  closeAttendancePeriodSchema,
+  createWorkShiftSchema,
   decideApprovalRequestSchema,
   importExcelSchema,
+  reopenAttendancePeriodSchema,
   submitApprovalRequestSchema,
+  updateWorkShiftSchema,
   type RequestContextActor,
 } from '@qhrm/shared';
 import { CurrentActor } from '../../iam/infrastructure/oidc-jwt-auth.guard';
@@ -102,5 +109,82 @@ export class AttendanceLeaveController {
   ) {
     const body = validateWithZod(importExcelSchema, rawBody);
     return this.useCases.importAttendanceExcel(actor, body, headers);
+  }
+
+  // ---- Work Shifts CRUD ----
+  @Get('shifts')
+  listShifts(
+    @CurrentActor() actor: RequestContextActor,
+    @Query('legalEntityId') legalEntityId?: string,
+  ) {
+    return this.useCases.listShifts(actor, legalEntityId);
+  }
+
+  @Post('shifts')
+  createShift(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createWorkShiftSchema, rawBody);
+    return this.useCases.createShift(actor, body, headers);
+  }
+
+  @Patch('shifts/:id')
+  updateShift(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(updateWorkShiftSchema, rawBody);
+    return this.useCases.updateShift(actor, id, body, headers);
+  }
+
+  @Delete('shifts/:id')
+  deleteShift(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+  ) {
+    return this.useCases.deleteShift(actor, id, headers);
+  }
+
+  // ---- Monthly Attendance Periods (Aggregate -> Close -> Reopen) ----
+  @Get('periods')
+  listPeriods(@CurrentActor() actor: RequestContextActor) {
+    return this.useCases.listAttendancePeriods(actor);
+  }
+
+  @Post('periods/aggregate')
+  aggregatePeriod(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(aggregateAttendancePeriodSchema, rawBody);
+    return this.useCases.aggregateAttendancePeriod(actor, body, headers);
+  }
+
+  @Post('periods/:id/close')
+  closePeriod(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(closeAttendancePeriodSchema, rawBody ?? {});
+    return this.useCases.closeAttendancePeriod(actor, id, body, headers);
+  }
+
+  @Post('periods/:id/reopen')
+  reopenPeriod(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(reopenAttendancePeriodSchema, rawBody);
+    return this.useCases.reopenAttendancePeriod(actor, id, body, headers);
   }
 }

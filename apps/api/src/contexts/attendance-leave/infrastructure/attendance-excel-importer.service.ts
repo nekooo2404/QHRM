@@ -169,8 +169,8 @@ export class AttendanceExcelImporterService {
       const jobTitle = String(row.getCell(col(['chucdanh', 'jobtitle'], 5)).value ?? '').trim();
       const baseSalaryVnd = Number(row.getCell(col(['luongcoban', 'basesalaryvnd', 'luong'], 6)).value ?? 0);
       const rawContract = String(row.getCell(col(['loaihd', 'contracttype'], 7)).value ?? 'PROBATION').trim().toUpperCase();
-      const nationalId = String(row.getCell(col(['cccd', 'nationalid'], 8)).value ?? '079299000001').trim();
-      const phone = String(row.getCell(col(['sdt', 'phone', 'sodienthoai'], 9)).value ?? '0909000001').trim();
+      const nationalId = String(row.getCell(col(['cccd', 'nationalid'], 8)).value ?? '').trim();
+      const phone = String(row.getCell(col(['sdt', 'phone', 'sodienthoai'], 9)).value ?? '').trim();
       const dependentsCount = Number(row.getCell(col(['nguoiphuthuoc', 'dependentscount'], 10)).value ?? 0);
       const bankName = String(row.getCell(col(['nganhang', 'bankname'], 11)).value ?? 'VCB').trim().toUpperCase();
       const bankAccountNumber = String(row.getCell(col(['sotaikhoan', 'bankaccountnumber'], 12)).value ?? '').trim();
@@ -178,6 +178,14 @@ export class AttendanceExcelImporterService {
       if (!employeeCode && !email) return;
       if (!employeeCode || !firstName || !lastName || !email.includes('@')) {
         errors.push({ rowNumber, message: `Dòng ${rowNumber}: Thiếu mã NV, họ tên hoặc email hợp lệ.` });
+        return;
+      }
+      if (!/^\d{9,12}$/.test(nationalId)) {
+        errors.push({ rowNumber, message: `Dòng ${rowNumber} (${employeeCode}): Thiếu hoặc sai định dạng CCCD/CMND (9–12 chữ số).` });
+        return;
+      }
+      if (!/^0\d{9,10}$/.test(phone)) {
+        errors.push({ rowNumber, message: `Dòng ${rowNumber} (${employeeCode}): Thiếu hoặc sai định dạng SĐT Việt Nam (10–11 chữ số bắt đầu bằng 0).` });
         return;
       }
       if (!Number.isFinite(baseSalaryVnd) || baseSalaryVnd < 1_000_000) {

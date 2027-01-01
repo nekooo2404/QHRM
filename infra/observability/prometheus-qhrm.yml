@@ -1,0 +1,23 @@
+# Prometheus Scrape Configuration snippet for QHrm on 192.168.1.101
+# Merge into your central Prometheus stack (synchronized with D:\hoapuiii\Code\SSO observability).
+
+scrape_configs:
+  - job_name: 'qhrm-postgres'
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['127.0.0.1:9187']
+        labels:
+          service: 'qhrm'
+          env: 'production'
+          host: '192.168.1.101'
+
+  - job_name: 'qhrm-vault'
+    metrics_path: '/v1/sys/metrics'
+    params:
+      format: ['prometheus']
+    scrape_interval: 30s
+    static_configs:
+      - targets: ['127.0.0.1:8209']
+        labels:
+          service: 'qhrm-vault'
+          env: 'production'

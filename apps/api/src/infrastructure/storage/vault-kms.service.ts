@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
+import { requireEnvInProduction } from '../../shared/env-guard';
 
 export interface EnterpriseKmsKey {
   key: Buffer;
@@ -24,11 +25,11 @@ export class VaultKmsService {
     @Inject('QHRM_VAULT_CONFIG')
     config?: { vaultAddr?: string; vaultToken?: string },
   ) {
-    this.vaultAddr = (config?.vaultAddr ?? process.env.VAULT_ADDR ?? 'http://127.0.0.1:8209').replace(
-      /\/$/,
-      '',
-    );
-    this.vaultToken = config?.vaultToken ?? process.env.VAULT_TOKEN ?? 'qhrm-vault-dev-token';
+    this.vaultAddr = (
+      config?.vaultAddr ?? requireEnvInProduction('VAULT_ADDR', 'http://127.0.0.1:8209')
+    ).replace(/\/$/, '');
+    this.vaultToken =
+      config?.vaultToken ?? requireEnvInProduction('VAULT_TOKEN', 'qhrm-vault-dev-token');
   }
 
   private async readSecretVersion(secretPath: string, version?: number): Promise<EnterpriseKmsKey | null> {
@@ -145,7 +146,7 @@ export class VaultKmsService {
   }
 
   async getEnterpriseHmacSecret(enterpriseId: string): Promise<string> {
-    const fallback = process.env.SSO_HMAC_SECRET ?? 'local-dev-per-tenant-hmac-secret';
+    const fallback = requireEnvInProduction('SSO_HMAC_SECRET', 'local-dev-per-tenant-hmac-secret');
     try {
       const secretPath = `secret/data/qhrm/enterprises/${enterpriseId}/sso-hmac`;
       const res = await fetch(`${this.vaultAddr}/v1/${secretPath}`, {

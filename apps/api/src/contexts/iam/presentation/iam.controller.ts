@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { desc, eq, and } from 'drizzle-orm';
 import {
+  emailWebhookEventSchema,
   inboundSsoEventSchema,
   submitAccessRequestSchema,
   type RequestContextActor,
@@ -22,6 +23,8 @@ import { DatabaseService } from '../../../infrastructure/db/database.service';
 import { ObjectStorageService } from '../../../infrastructure/storage/object-storage.service';
 import { VaultKmsService } from '../../../infrastructure/storage/vault-kms.service';
 import { EmailQueueService } from '../../../infrastructure/email/email-queue.service';
+import { verifyEmailWebhookSignature } from '../../../infrastructure/email/email-webhook-verifier';
+import { SsoEntitlementSyncService } from '../infrastructure/sso-entitlement-sync.service';
 import {
   auditLogs,
   departments,
@@ -56,6 +59,7 @@ export class IamController {
     @Inject(ObjectStorageService) private readonly objectStorage: ObjectStorageService,
     @Inject(VaultKmsService) private readonly vaultKms: VaultKmsService,
     @Inject(EmailQueueService) private readonly emailQueue: EmailQueueService,
+    @Inject(SsoEntitlementSyncService) private readonly entitlementSync: SsoEntitlementSyncService,
   ) {}
 
   @Public()
@@ -445,22 +449,68 @@ export class IamController {
     });
   }
 
+  @Post('entitlements/sync')
+  async syncEntitlements(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'sso_sync:manage', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: actor.legalEntityId,
+    });
+    if (!auth.allowed) {
+      throw new ForbiddenException(auth.guidedError);
+    }
+
+    const snapshot = await this.entitlementSync.syncEnterpriseById(
+      actor.enterpriseId,
+      actor.enterpriseSlug,
+    );
+    await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'entitlements:sync_from_sso',
+        'enterprises',
+        actor.enterpriseId,
+        { subscriptionState: snapshot.subscriptionState, seatLimit: snapshot.seatLimit },
+        headers,
+      );
+    });
+    return snapshot;
+  }
+
   /**
-   * Email delivery webhook (Resend / AWS SES SNS / SMTP bounce feedback)
+   * Cryptographically verified Email Delivery / Bounce Webhook (Resend Svix v1 or QHrm HMAC-SHA256).
+   * Rejects unsigned, tampered, or replayed (>5 min) payloads with 401 Unauthorized.
    */
   @Public()
   @Post('webhooks/email-events')
   @HttpCode(200)
   async ingestEmailBounceWebhook(
-    @Body() body: { enterpriseId?: string; messageId?: string; event?: string; reason?: string },
+    @Req() req: RawBodyRequest,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawPayload: unknown,
   ) {
-    if (body.enterpriseId && body.messageId && body.event === 'BOUNCED') {
+    const secret = process.env.EMAIL_WEBHOOK_SECRET ?? '';
+    const rawBody = req.rawBody ?? Buffer.from(JSON.stringify(rawPayload), 'utf8');
+    const verified = verifyEmailWebhookSignature({
+      rawBody,
+      headers,
+      secret,
+    });
+    if (!verified.valid) {
+      throw new UnauthorizedException(verified.reason);
+    }
+
+    const body = validateWithZod(emailWebhookEventSchema, rawPayload);
+    if (body.event === 'BOUNCED' || body.event === 'COMPLAINED') {
       await this.emailQueue.recordBounceEvent(
         body.enterpriseId,
         body.messageId,
-        body.reason ?? 'Recipient address bounced',
+        body.reason ?? `Email ${body.event}`,
       );
     }
-    return { received: true };
+    return { received: true, verifiedFormat: verified.format };
   }
 }

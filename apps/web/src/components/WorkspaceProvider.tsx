@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { NextIntlClientProvider } from 'next-intl';
 import { Toaster, toast } from 'sonner';
@@ -17,11 +18,27 @@ import type {
   GuidedAccessRequestError,
   RequestContextActor,
 } from '@qhrm/shared';
-import { apiRequest, GuidedAccessException, type ApiContextHeaders } from '@/lib/api';
+import {
+  apiRequest,
+  GuidedAccessException,
+  UnauthorizedSessionException,
+  type ApiContextHeaders,
+} from '@/lib/api';
 import viMessages from '../../messages/vi.json';
 import enMessages from '../../messages/en.json';
 
 export type AppLocale = 'vi' | 'en';
+
+export interface AuthSessionState {
+  authMode: 'oidc' | 'local';
+  authenticated: boolean;
+  user: {
+    email: string;
+    displayName: string;
+    tenantSlug: string | null;
+    expiresAt: string;
+  } | null;
+}
 
 export interface BootstrapData {
   ssoMode: string;
@@ -40,6 +57,9 @@ export interface BootstrapData {
 }
 
 interface WorkspaceContextValue {
+  authMode: 'oidc' | 'local';
+  authenticated: boolean;
+  sessionLoading: boolean;
   actorEmail: string;
   setActorEmail: (email: string) => void;
   selectedEntityId: string;
@@ -54,6 +74,7 @@ interface WorkspaceContextValue {
   guidedError: GuidedAccessRequestError | null;
   setGuidedError: (err: GuidedAccessRequestError | null) => void;
   handleApiError: (err: unknown) => void;
+  logout: () => Promise<void>;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -64,31 +85,58 @@ const MESSAGES: Record<AppLocale, typeof viMessages> = {
 };
 
 function WorkspaceStateBridge({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
   const [actorEmail, setActorEmailState] = useState('owner@qtsgroup.vn');
   const [selectedEntityId, setSelectedEntityId] = useState<string>('ALL');
   const [dark, setDark] = useState(false);
   const [locale, setLocaleState] = useState<AppLocale>('vi');
   const [guidedError, setGuidedError] = useState<GuidedAccessRequestError | null>(null);
 
+  const { data: sessionState, isLoading: sessionLoading } = useQuery<AuthSessionState>({
+    queryKey: ['auth-session'],
+    queryFn: async () => {
+      const res = await fetch('/api/auth/session', { credentials: 'same-origin', cache: 'no-store' });
+      return (await res.json()) as AuthSessionState;
+    },
+    staleTime: 60_000,
+  });
+
+  const authMode: 'oidc' | 'local' = sessionState?.authMode ?? 'oidc';
+  const authenticated = sessionState?.authenticated ?? false;
+
   useEffect(() => {
     const savedLocale = window.localStorage.getItem('qhrm_locale');
     if (savedLocale === 'en' || savedLocale === 'vi') setLocaleState(savedLocale);
-    const savedEmail = window.localStorage.getItem('qhrm_demo_email');
-    if (savedEmail) setActorEmailState(savedEmail);
     const savedDark = window.localStorage.getItem('qhrm_dark');
     if (savedDark === '1') setDark(true);
-  }, []);
+    if (authMode === 'local') {
+      const savedEmail = window.localStorage.getItem('qhrm_demo_email');
+      if (savedEmail) setActorEmailState(savedEmail);
+    }
+  }, [authMode]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
     window.localStorage.setItem('qhrm_dark', dark ? '1' : '0');
   }, [dark]);
 
-  const setActorEmail = useCallback((email: string) => {
-    setActorEmailState(email);
-    setSelectedEntityId('ALL');
-    window.localStorage.setItem('qhrm_demo_email', email);
-  }, []);
+  // In production / OIDC mode, redirect unauthenticated visitors straight to /login
+  useEffect(() => {
+    if (!sessionLoading && authMode === 'oidc' && !authenticated && pathname !== '/login') {
+      router.replace(`/login?returnTo=${encodeURIComponent(pathname || '/')}`);
+    }
+  }, [sessionLoading, authMode, authenticated, pathname, router]);
+
+  const setActorEmail = useCallback(
+    (email: string) => {
+      if (authMode !== 'local') return;
+      setActorEmailState(email);
+      setSelectedEntityId('ALL');
+      window.localStorage.setItem('qhrm_demo_email', email);
+    },
+    [authMode],
+  );
 
   const setLocale = useCallback((next: AppLocale) => {
     setLocaleState(next);
@@ -98,31 +146,62 @@ function WorkspaceStateBridge({ children }: { children: ReactNode }) {
 
   const toggleDark = useCallback(() => setDark((d) => !d), []);
 
-  const apiCtx = useMemo<ApiContextHeaders>(
-    () => ({
-      actorEmail,
-      legalEntityId: selectedEntityId,
-    }),
-    [actorEmail, selectedEntityId],
-  );
-
-  const handleApiError = useCallback((err: unknown) => {
-    if (err instanceof GuidedAccessException) {
-      setGuidedError(err.guided);
+  const logout = useCallback(async () => {
+    const res = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
+    const json = (await res.json().catch(() => ({}))) as { endSessionUrl?: string | null };
+    if (json.endSessionUrl) {
+      window.location.href = json.endSessionUrl;
       return;
     }
-    const msg = err instanceof Error ? err.message : 'Đã xảy ra lỗi kết nối API';
-    toast.error(msg);
-  }, []);
+    router.replace('/login');
+  }, [router]);
+
+  const effectiveEmail = authMode === 'oidc' ? (sessionState?.user?.email ?? '') : actorEmail;
+
+  const apiCtx = useMemo<ApiContextHeaders>(
+    () => ({
+      authMode,
+      ...(authMode === 'local' ? { actorEmail: effectiveEmail } : {}),
+      legalEntityId: selectedEntityId,
+    }),
+    [authMode, effectiveEmail, selectedEntityId],
+  );
+
+  const handleApiError = useCallback(
+    (err: unknown) => {
+      if (err instanceof UnauthorizedSessionException) {
+        if (authMode === 'oidc') {
+          router.replace(`/login?returnTo=${encodeURIComponent(pathname || '/')}`);
+        } else {
+          toast.error(err.message);
+        }
+        return;
+      }
+      if (err instanceof GuidedAccessException) {
+        setGuidedError(err.guided);
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Đã xảy ra lỗi kết nối API';
+      toast.error(msg);
+    },
+    [authMode, pathname, router],
+  );
+
+  const shouldFetchBootstrap =
+    !sessionLoading && authenticated && pathname !== '/login';
 
   const { data: bootstrap, isLoading: bootstrapLoading } = useQuery({
-    queryKey: ['bootstrap', actorEmail, selectedEntityId],
+    queryKey: ['bootstrap', authMode, effectiveEmail, selectedEntityId],
+    enabled: shouldFetchBootstrap,
     queryFn: () => apiRequest<BootstrapData>('/api/v1/iam/bootstrap', apiCtx),
   });
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
-      actorEmail,
+      authMode,
+      authenticated,
+      sessionLoading,
+      actorEmail: effectiveEmail,
       setActorEmail,
       selectedEntityId,
       setSelectedEntityId,
@@ -136,9 +215,13 @@ function WorkspaceStateBridge({ children }: { children: ReactNode }) {
       guidedError,
       setGuidedError,
       handleApiError,
+      logout,
     }),
     [
-      actorEmail,
+      authMode,
+      authenticated,
+      sessionLoading,
+      effectiveEmail,
       setActorEmail,
       selectedEntityId,
       dark,
@@ -150,6 +233,7 @@ function WorkspaceStateBridge({ children }: { children: ReactNode }) {
       bootstrapLoading,
       guidedError,
       handleApiError,
+      logout,
     ],
   );
 

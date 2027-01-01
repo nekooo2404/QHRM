@@ -13,6 +13,7 @@ import {
   Globe,
   LayoutDashboard,
   Lock,
+  LogOut,
   Moon,
   Settings,
   Sun,
@@ -31,6 +32,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const t = useTranslations('nav');
   const {
+    authMode,
+    authenticated,
+    sessionLoading,
     actorEmail,
     setActorEmail,
     selectedEntityId,
@@ -44,7 +48,21 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     guidedError,
     setGuidedError,
     handleApiError,
+    logout,
   } = useWorkspace();
+
+  // Render clean full-screen layout on /login without sidebar/toolbar
+  if (pathname === '/login') {
+    return <>{children}</>;
+  }
+
+  if (sessionLoading || (authMode === 'oidc' && !authenticated)) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-sm" style={{ color: 'var(--ink-secondary)' }}>
+        Đang xác thực phiên Enterprise SSO...
+      </div>
+    );
+  }
 
   const payrollLocked = bootstrap ? !bootstrap.entitlement.allowedModules.includes('PAYROLL') : false;
 
@@ -140,7 +158,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             </a>
           )}
           <div className="px-2 text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
-            SSO: <strong>{bootstrap?.ssoMode.toUpperCase() ?? 'LOCAL'}</strong> · RLS + Vault KMS
+            Auth: <strong>{authMode === 'oidc' ? 'OIDC PKCE' : 'LOCAL DEV'}</strong> · RLS + Vault KMS
           </div>
         </div>
       </aside>
@@ -183,13 +201,13 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
-            {bootstrap && bootstrap.demoPersonas.length > 0 && (
+            {authMode === 'local' && bootstrap && bootstrap.demoPersonas.length > 0 ? (
               <select
-                aria-label="Chuyển đổi tài khoản Demo SSO"
+                aria-label="Chuyển đổi tài khoản Local Dev"
                 value={actorEmail}
                 onChange={(e) => {
                   setActorEmail(e.target.value);
-                  toast.info(`Đã chuyển phiên sang ${e.target.value}`);
+                  toast.info(`Đã chuyển phiên local dev sang ${e.target.value}`);
                 }}
                 className="max-w-[240px] rounded-xl px-3 py-1.5 text-xs font-medium outline-none"
                 style={{
@@ -204,6 +222,27 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
                   </option>
                 ))}
               </select>
+            ) : (
+              bootstrap && (
+                <div className="flex items-center gap-2">
+                  <div className="hidden text-right sm:block">
+                    <div className="text-xs font-semibold leading-tight">{bootstrap.actor.displayName}</div>
+                    <div className="text-[11px]" style={{ color: 'var(--ink-tertiary)' }}>
+                      {ROLE_LABELS[bootstrap.actor.role] ?? bootstrap.actor.role}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={logout}
+                    className="pressable inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium"
+                    style={{ background: 'var(--surface-subtle)', color: 'var(--ink-primary)' }}
+                    title="Đăng xuất SSO"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Đăng xuất</span>
+                  </button>
+                </div>
+              )
             )}
 
             <button

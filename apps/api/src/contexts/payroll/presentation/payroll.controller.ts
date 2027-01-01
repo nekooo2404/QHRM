@@ -1,18 +1,23 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
   Res,
 } from '@nestjs/common';
 import {
   calculatePayrollRunSchema,
+  createPayrollAdjustmentSchema,
+  createStatutoryPolicySchema,
   transitionPayrollRunSchema,
   updatePasswordPolicySchema,
+  updateStatutoryPolicySchema,
   type BankUncTemplate,
   type RequestContextActor,
 } from '@qhrm/shared';
@@ -124,6 +129,76 @@ export class PayrollController {
   ) {
     const body = validateWithZod(transitionPayrollRunSchema, rawBody);
     return this.useCases.transitionRun(actor, id, body.targetStatus, headers);
+  }
+
+  @Post('runs/:id/recalculate')
+  recalculateRun(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+  ) {
+    return this.useCases.recalculateRun(actor, id, headers);
+  }
+
+  // ---- Statutory Policies CRUD (4-Zone Regional Min Wages) ----
+  @Get('statutory-policies')
+  listStatutoryPolicies(@CurrentActor() actor: RequestContextActor) {
+    return this.useCases.listStatutoryPolicies(actor);
+  }
+
+  @Post('statutory-policies')
+  createStatutoryPolicy(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createStatutoryPolicySchema, rawBody);
+    return this.useCases.createStatutoryPolicy(actor, body, headers);
+  }
+
+  @Patch('statutory-policies/:id')
+  updateStatutoryPolicy(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(updateStatutoryPolicySchema, rawBody);
+    return this.useCases.updateStatutoryPolicy(actor, id, body, headers);
+  }
+
+  // ---- Payroll Adjustments CRUD ----
+  @Get('adjustments')
+  listPayrollAdjustments(
+    @CurrentActor() actor: RequestContextActor,
+    @Query('periodYear') periodYear?: string,
+    @Query('periodMonth') periodMonth?: string,
+    @Query('legalEntityId') legalEntityId?: string,
+  ) {
+    return this.useCases.listPayrollAdjustments(actor, {
+      periodYear: periodYear ? Number(periodYear) : undefined,
+      periodMonth: periodMonth ? Number(periodMonth) : undefined,
+      legalEntityId,
+    });
+  }
+
+  @Post('adjustments')
+  createPayrollAdjustment(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createPayrollAdjustmentSchema, rawBody);
+    return this.useCases.createPayrollAdjustment(actor, body, headers);
+  }
+
+  @Delete('adjustments/:id')
+  cancelPayrollAdjustment(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+  ) {
+    return this.useCases.cancelPayrollAdjustment(actor, id, headers);
   }
 
   @Get('runs/:id/export/bank-unc')

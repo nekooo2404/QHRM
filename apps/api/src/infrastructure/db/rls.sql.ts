@@ -25,4 +25,6 @@ export const TENANT_SCOPED_TABLES = [
   'audit_logs',
   'sso_inbound_idempotency',
   'vn_public_holidays',
+  'attendance_periods',
+  'payroll_adjustments',
 ] as const;

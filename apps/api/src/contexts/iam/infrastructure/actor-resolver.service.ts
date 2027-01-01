@@ -43,15 +43,7 @@ export class ActorResolverService {
         `SELECT * FROM resolve_actor_identity($1)`,
         [email],
       );
-      if (res.rows.length > 0) return res.rows[0];
-      if (process.env.NODE_ENV !== 'production' && (process.env.SSO_MODE ?? 'local') === 'local') {
-        const fallback = await client.query<IdentityLookupRow>(
-          `SELECT * FROM resolve_actor_identity($1)`,
-          ['owner@qtsgroup.vn'],
-        );
-        return fallback.rows[0] ?? null;
-      }
-      return null;
+      return res.rows[0] ?? null;
     });
 
     if (!identity) {
@@ -120,7 +112,11 @@ export class ActorResolverService {
         'Header x-actor-email bị vô hiệu hóa ở SSO_MODE=live / production. Phải xác thực qua OidcJwtAuthGuard.',
       );
     }
-    const email = String(headers['x-actor-email'] ?? 'owner@qtsgroup.vn').trim().toLowerCase();
+    const rawEmail = headers['x-actor-email'];
+    const email = (Array.isArray(rawEmail) ? rawEmail[0] : rawEmail)?.trim().toLowerCase();
+    if (!email) {
+      throw new UnauthorizedException('Thiếu thông tin định danh người dùng (x-actor-email).');
+    }
     const requestedEntityId = headers['x-legal-entity-id']
       ? String(headers['x-legal-entity-id'])
       : undefined;

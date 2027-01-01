@@ -66,17 +66,21 @@ export default function EmployeesPage() {
   const [form, setForm] = useState({
     legalEntityId: '',
     departmentId: '',
-    employeeCode: 'QTS-099',
-    email: 'new.hire@qtstech.vn',
-    lastName: 'Nguyễn',
-    firstName: 'Gia Bảo',
-    jobTitle: 'Full-Stack Engineer',
-    baseSalaryVnd: 26_000_000,
+    employeeCode: '',
+    email: '',
+    lastName: '',
+    firstName: '',
+    jobTitle: '',
+    baseSalaryVnd: '',
+    insuranceSalaryVnd: '',
+    taxableAllowanceVnd: '0',
+    nonTaxableAllowanceVnd: '0',
     contractType: 'PROBATION',
-    nationalId: '079299012345',
-    phone: '0909888777',
+    nationalId: '',
+    phone: '',
     bankName: 'VCB',
-    bankAccountNumber: '0071009998888',
+    bankAccountNumber: '',
+    bankBranch: '',
   });
 
   const params = new URLSearchParams({
@@ -121,11 +125,34 @@ export default function EmployeesPage() {
         method: 'POST',
         body: JSON.stringify({
           ...form,
+          baseSalaryVnd: Number(form.baseSalaryVnd),
+          ...(form.insuranceSalaryVnd ? { insuranceSalaryVnd: Number(form.insuranceSalaryVnd) } : {}),
+          taxableAllowanceVnd: Number(form.taxableAllowanceVnd || 0),
+          nonTaxableAllowanceVnd: Number(form.nonTaxableAllowanceVnd || 0),
           legalEntityId: form.legalEntityId || legalEntities[0]?.id || '',
           departmentId: form.departmentId || departments[0]?.id || '',
         }),
       });
       toast.success(`Đã tiếp nhận ${form.lastName} ${form.firstName} và đẩy sự kiện SSO Outbox.`);
+      setForm({
+        legalEntityId: '',
+        departmentId: '',
+        employeeCode: '',
+        email: '',
+        lastName: '',
+        firstName: '',
+        jobTitle: '',
+        baseSalaryVnd: '',
+        insuranceSalaryVnd: '',
+        taxableAllowanceVnd: '0',
+        nonTaxableAllowanceVnd: '0',
+        contractType: 'PROBATION',
+        nationalId: '',
+        phone: '',
+        bankName: 'VCB',
+        bankAccountNumber: '',
+        bankBranch: '',
+      });
       setShowAdd(false);
       await queryClient.invalidateQueries({ queryKey: ['employees'] });
       await queryClient.invalidateQueries({ queryKey: ['overview'] });
@@ -317,15 +344,33 @@ export default function EmployeesPage() {
               Đóng
             </button>
           </div>
-          <input required placeholder="Mã NV" value={form.employeeCode} onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required placeholder="Họ và tên đệm" value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required placeholder="Tên" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required type="email" placeholder="Email công ty" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="validated-input rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required placeholder="Chức danh" value={form.jobTitle} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required type="number" placeholder="Lương cơ bản (VND)" value={form.baseSalaryVnd} onChange={(e) => setForm({ ...form, baseSalaryVnd: Number(e.target.value) })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required pattern="\d{12}" maxLength={12} placeholder="CCCD 12 chữ số" value={form.nationalId} onChange={(e) => setForm({ ...form, nationalId: e.target.value })} className="validated-input tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
-          <input required pattern="0\d{9,10}" placeholder="SĐT Việt Nam" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="validated-input tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input required placeholder="Mã nhân viên *" value={form.employeeCode} onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input required placeholder="Họ và tên đệm *" value={form.lastName} onChange={(e) => setForm({ ...form, lastName: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input required placeholder="Tên *" value={form.firstName} onChange={(e) => setForm({ ...form, firstName: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input required type="email" placeholder="Email công ty *" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="validated-input rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input required placeholder="Chức danh *" value={form.jobTitle} onChange={(e) => setForm({ ...form, jobTitle: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input required type="number" min={1000000} placeholder="Lương cơ bản (VND) *" value={form.baseSalaryVnd} onChange={(e) => setForm({ ...form, baseSalaryVnd: e.target.value })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input type="number" min={0} placeholder="Lương đóng BH (để trống = theo trần)" value={form.insuranceSalaryVnd} onChange={(e) => setForm({ ...form, insuranceSalaryVnd: e.target.value })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input type="number" min={0} placeholder="Phụ cấp chịu thuế (VND)" value={form.taxableAllowanceVnd} onChange={(e) => setForm({ ...form, taxableAllowanceVnd: e.target.value })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input type="number" min={0} placeholder="Phụ cấp miễn thuế (VND)" value={form.nonTaxableAllowanceVnd} onChange={(e) => setForm({ ...form, nonTaxableAllowanceVnd: e.target.value })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input required pattern="\d{9,12}" maxLength={12} placeholder="Số CCCD/CMND (9–12 số) *" value={form.nationalId} onChange={(e) => setForm({ ...form, nationalId: e.target.value })} className="validated-input tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <input required pattern="0\d{9,10}" placeholder="Số điện thoại VN *" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="validated-input tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
           <input placeholder="Số TK ngân hàng (UNC)" value={form.bankAccountNumber} onChange={(e) => setForm({ ...form, bankAccountNumber: e.target.value })} className="tabular-nums rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <select value={form.bankName} onChange={(e) => setForm({ ...form, bankName: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}>
+            <option value="VCB">Vietcombank (VCB)</option>
+            <option value="TCB">Techcombank (TCB)</option>
+            <option value="BIDV">BIDV</option>
+            <option value="ACB">ACB</option>
+            <option value="VPB">VPBank</option>
+            <option value="MB">MB Bank</option>
+          </select>
+          <input placeholder="Chi nhánh ngân hàng" value={form.bankBranch} onChange={(e) => setForm({ ...form, bankBranch: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }} />
+          <select value={form.contractType} onChange={(e) => setForm({ ...form, contractType: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}>
+            <option value="PROBATION">Thử việc</option>
+            <option value="FIXED_TERM_12M">HĐ 12 tháng</option>
+            <option value="FIXED_TERM_36M">HĐ 36 tháng</option>
+            <option value="INDEFINITE">Không xác định thời hạn</option>
+          </select>
           <select value={form.legalEntityId || legalEntities[0]?.id || ''} onChange={(e) => setForm({ ...form, legalEntityId: e.target.value })} className="rounded-xl px-3 py-2 text-sm outline-none" style={{ background: 'var(--surface-canvas)', border: '1px solid var(--border-strong)' }}>
             {legalEntities.map((le) => <option key={le.id} value={le.id}>{le.name}</option>)}
           </select>

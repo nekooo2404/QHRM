@@ -18,6 +18,10 @@ import { ObjectStorageService } from '../storage/object-storage.service';
 import { VaultKmsService } from '../storage/vault-kms.service';
 
 export async function seedDatabase(adminConnectionString?: string): Promise<void> {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('FATAL: db:seed (development fixture data) is strictly forbidden in NODE_ENV=production.');
+  }
+
   const adminUrl =
     adminConnectionString ??
     process.env.DATABASE_ADMIN_URL ??
@@ -84,6 +88,22 @@ export async function seedDatabase(adminConnectionString?: string): Promise<void
        ON CONFLICT (id) DO NOTHING`,
       [dBoard, dEng, dHr, dFin, dRetailOps, dRetailSales, dSgcOps, entQts, entSgc, leTech, leRetail, leSgc],
     );
+
+    // 3b. Work Shifts per Legal Entity (Real shifts read by AttendanceLeaveUseCases)
+    for (const [entId, leId] of [
+      [entQts, leTech],
+      [entQts, leRetail],
+      [entSgc, leSgc],
+    ] as const) {
+      await pool.query(
+        `INSERT INTO work_shifts (enterprise_id, legal_entity_id, code, name, start_time, end_time, break_minutes, grace_minutes, standard_hours, is_night_shift, is_rotating)
+         VALUES
+           ($1, $2, 'HC-0800', 'Ca Hành chính (08:00 - 17:00)', '08:00', '17:00', 60, 15, 8.00, false, false),
+           ($1, $2, 'CA-DEM', 'Ca Đêm (22:00 - 06:00)', '22:00', '06:00', 30, 10, 7.50, true, true)
+         ON CONFLICT (enterprise_id, legal_entity_id, code) DO NOTHING`,
+        [entId, leId],
+      );
+    }
 
     // 4. Statutory Policies & Default CCCD Password Policies
     for (const [polId, entId] of [
@@ -168,16 +188,18 @@ export async function seedDatabase(adminConnectionString?: string): Promise<void
     for (const item of seedEmployees) {
       const nationalId = `07929${String(seq).padStart(7, '0')}`;
       const phone = `0909${String(100000 + seq * 137).slice(0, 6)}`;
+      const bankAccount = `00710088${String(seq).padStart(5, '0')}`;
       seq += 1;
 
       await pool.query(
         `INSERT INTO employees (
            id, enterprise_id, legal_entity_id, department_id, employee_code, email,
            first_name, last_name, job_title, role, status, hire_date, dependents_count,
-           source_version, national_id, phone
+           source_version, national_id, phone, bank_name, bank_account_number, bank_branch
          )
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'ACTIVE',$11,$12,2,$13,$14)
-         ON CONFLICT (id) DO NOTHING`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'ACTIVE',$11,$12,2,$13,$14,'VCB',$15,'CN TP.HCM')
+         ON CONFLICT (id) DO UPDATE SET
+           bank_account_number = CASE WHEN employees.bank_account_number = '' THEN EXCLUDED.bank_account_number ELSE employees.bank_account_number END`,
         [
           item.id,
           item.enterpriseId,
@@ -193,6 +215,7 @@ export async function seedDatabase(adminConnectionString?: string): Promise<void
           item.dependentsCount,
           nationalId,
           phone,
+          bankAccount,
         ],
       );
 

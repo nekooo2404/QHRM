@@ -3,6 +3,7 @@ import { Pool, PoolClient } from 'pg';
 import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from './schema';
 import { tenantContext } from '../../shared/tenant-context';
+import { requireEnvInProduction } from '../../shared/env-guard';
 
 export type QhrmDb = NodePgDatabase<typeof schema>;
 
@@ -14,8 +15,10 @@ export class DatabaseService implements OnModuleDestroy {
     this.pool = new Pool({
       connectionString:
         connectionString ??
-        process.env.DATABASE_URL ??
-        'postgres://qhrm_app:qhrm_app_password@localhost:5439/qhrm',
+        requireEnvInProduction(
+          'DATABASE_URL',
+          'postgres://qhrm_app:qhrm_app_password@localhost:5439/qhrm',
+        ),
       max: 20,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,

@@ -1,0 +1,15 @@
+.git
+.github
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/coverage
+.env
+.env.local
+.env.prod
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+infra/backups

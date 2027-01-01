@@ -17,12 +17,14 @@ import { DatabaseService } from '../../../infrastructure/db/database.service';
 import { EmailQueueService } from '../../../infrastructure/email/email-queue.service';
 import {
   attendanceConfirmations,
+  attendancePeriods,
   attendanceRecords,
   departments,
   emailDispatchLogs,
   employees,
   employmentContracts,
   legalEntities,
+  payrollAdjustments,
   payrollRuns,
   payslipPasswordPolicies,
   payslips,
@@ -38,6 +40,7 @@ import {
   calculateAnnualPitSettlement,
   calculateThirteenthMonthBonus,
   transitionPayrollRunStatus,
+  withRegionMinWage,
   type StatutoryPolicyConfig,
   type TaxBracket,
 } from '../domain/vn-payroll-calculator';
@@ -57,7 +60,11 @@ function mapPolicyRow(row: typeof statutoryPolicies.$inferSelect | undefined): S
   return {
     effectiveFrom: row.effectiveFrom,
     baseSalaryCapVnd: row.baseSalaryCapVnd,
-    regionalMinWageVnd: row.regionalMinWageVnd,
+    regionalMinWageVnd: row.regionalMinWageZone1Vnd ?? row.regionalMinWageVnd,
+    regionalMinWageZone1Vnd: row.regionalMinWageZone1Vnd ?? row.regionalMinWageVnd,
+    regionalMinWageZone2Vnd: row.regionalMinWageZone2Vnd ?? 4_410_000,
+    regionalMinWageZone3Vnd: row.regionalMinWageZone3Vnd ?? 3_860_000,
+    regionalMinWageZone4Vnd: row.regionalMinWageZone4Vnd ?? 3_450_000,
     personalDeductionVnd: row.personalDeductionVnd,
     dependentDeductionVnd: row.dependentDeductionVnd,
     employeeBhxhRate: Number(row.employeeBhxhRate),
@@ -403,52 +410,93 @@ export class PayrollUseCases {
         throw new BadRequestException('Enterprise chưa cấu hình Statutory Policy.');
       }
 
-      const policy = mapPolicyRow(policyRow);
+      const [targetEntity] = await db
+        .select()
+        .from(legalEntities)
+        .where(eq(legalEntities.id, body.legalEntityId))
+        .limit(1);
+      if (!targetEntity) {
+        throw new BadRequestException('Không tìm thấy Pháp nhân để tính lương.');
+      }
+
+      const policy = withRegionMinWage(mapPolicyRow(policyRow), targetEntity.regionCode);
       const standardWorkDays = body.standardWorkDays ?? 22;
       const periodStr = `${body.periodYear}-${String(body.periodMonth).padStart(2, '0')}`;
 
-      // Load real attendance confirmations, daily OT totals, and previous LOCKED run
-      const [entityEmployees, allContracts, periodConfirmations, periodAttendance, priorRuns] =
-        await Promise.all([
-          db
-            .select()
-            .from(employees)
-            .where(
-              and(eq(employees.legalEntityId, body.legalEntityId), eq(employees.status, 'ACTIVE')),
+      // Load real attendance confirmations, daily OT totals, attendance period status, pending adjustments, and previous LOCKED run
+      const [
+        entityEmployees,
+        allContracts,
+        periodConfirmations,
+        periodAttendance,
+        priorRuns,
+        pendingAdjustments,
+        [attPeriod],
+      ] = await Promise.all([
+        db
+          .select()
+          .from(employees)
+          .where(
+            and(eq(employees.legalEntityId, body.legalEntityId), eq(employees.status, 'ACTIVE')),
+          ),
+        db
+          .select()
+          .from(employmentContracts)
+          .where(
+            and(
+              eq(employmentContracts.legalEntityId, body.legalEntityId),
+              eq(employmentContracts.status, 'ACTIVE'),
             ),
-          db
-            .select()
-            .from(employmentContracts)
-            .where(
-              and(
-                eq(employmentContracts.legalEntityId, body.legalEntityId),
-                eq(employmentContracts.status, 'ACTIVE'),
-              ),
+          ),
+        db
+          .select()
+          .from(attendanceConfirmations)
+          .where(
+            and(
+              eq(attendanceConfirmations.legalEntityId, body.legalEntityId),
+              eq(attendanceConfirmations.period, periodStr),
             ),
-          db
-            .select()
-            .from(attendanceConfirmations)
-            .where(
-              and(
-                eq(attendanceConfirmations.legalEntityId, body.legalEntityId),
-                eq(attendanceConfirmations.period, periodStr),
-              ),
+          ),
+        db
+          .select()
+          .from(attendanceRecords)
+          .where(eq(attendanceRecords.legalEntityId, body.legalEntityId)),
+        db
+          .select()
+          .from(payrollRuns)
+          .where(and(eq(payrollRuns.legalEntityId, body.legalEntityId), eq(payrollRuns.status, 'LOCKED')))
+          .orderBy(desc(payrollRuns.periodYear), desc(payrollRuns.periodMonth))
+          .limit(1),
+        db
+          .select()
+          .from(payrollAdjustments)
+          .where(
+            and(
+              eq(payrollAdjustments.legalEntityId, body.legalEntityId),
+              eq(payrollAdjustments.periodYear, body.periodYear),
+              eq(payrollAdjustments.periodMonth, body.periodMonth),
+              eq(payrollAdjustments.status, 'PENDING'),
             ),
-          db
-            .select()
-            .from(attendanceRecords)
-            .where(eq(attendanceRecords.legalEntityId, body.legalEntityId)),
-          db
-            .select()
-            .from(payrollRuns)
-            .where(and(eq(payrollRuns.legalEntityId, body.legalEntityId), eq(payrollRuns.status, 'LOCKED')))
-            .orderBy(desc(payrollRuns.periodYear), desc(payrollRuns.periodMonth))
-            .limit(1),
-        ]);
+          ),
+        db
+          .select()
+          .from(attendancePeriods)
+          .where(
+            and(
+              eq(attendancePeriods.legalEntityId, body.legalEntityId),
+              eq(attendancePeriods.period, periodStr),
+            ),
+          )
+          .limit(1),
+      ]);
 
       const previousLockedNet = priorRuns[0]?.totalNetVnd ?? 0;
       const confMap = new Map(periodConfirmations.map((c) => [c.employeeId, c]));
       const strategy = calculationMode === 'NET_TO_GROSS' ? new NetToGrossStrategy() : new GrossToNetStrategy();
+
+      const runNotes = attPeriod?.status === 'CLOSED'
+        ? `Vùng lương ${targetEntity.regionCode} (TTV ${policy.regionalMinWageVnd.toLocaleString('vi-VN')} ₫) · Kỳ công ${periodStr} đã CLOSED`
+        : `Vùng lương ${targetEntity.regionCode} (TTV ${policy.regionalMinWageVnd.toLocaleString('vi-VN')} ₫) · Lưu ý: Kỳ công ${periodStr} chưa CLOSED`;
 
       const [run] = await db
         .insert(payrollRuns)
@@ -457,11 +505,12 @@ export class PayrollUseCases {
           legalEntityId: body.legalEntityId,
           periodYear: body.periodYear,
           periodMonth: body.periodMonth,
-          standardWorkDays,
+          standardWorkDays: attPeriod?.standardWorkDays ?? standardWorkDays,
           policyId: policyRow.id,
           policyEffectiveFrom: policyRow.effectiveFrom,
           calculationMode,
           runType,
+          notes: runNotes,
           status: 'CALCULATED',
           totalGrossVnd: 0,
           totalNetVnd: 0,
@@ -470,9 +519,11 @@ export class PayrollUseCases {
         })
         .returning();
 
+      const effectiveStdDays = run.standardWorkDays;
       let totalGross = 0;
       let totalNet = 0;
       let totalEmployer = 0;
+      const appliedAdjustmentIds: string[] = [];
 
       for (const emp of entityEmployees) {
         const contract = allContracts.find((c) => c.employeeId === emp.id);
@@ -506,6 +557,9 @@ export class PayrollUseCases {
             overtimePayVnd: 0,
             taxableAllowanceVnd: 0,
             nonTaxableAllowanceVnd: 0,
+            taxableAdjustmentVnd: 0,
+            nonTaxableAdjustmentVnd: 0,
+            deductionAdjustmentVnd: 0,
             grossIncomeVnd: bonus.bonusGrossVnd,
             employeeBhxhVnd: 0,
             employeeBhytVnd: 0,
@@ -514,12 +568,12 @@ export class PayrollUseCases {
             taxableIncomeVnd: bonus.taxableBonusVnd,
             pitVnd: bonus.pitVnd,
             netPayVnd: bonus.bonusNetVnd,
-            snapshotJson: { policyEffectiveFrom: policyRow.effectiveFrom, runType, bonus },
+            snapshotJson: { policyEffectiveFrom: policyRow.effectiveFrom, regionCode: targetEntity.regionCode, runType, bonus },
           });
           continue;
         }
 
-        // Monthly calculation wired to actual attendance confirmation + daily OT logs
+        // Monthly calculation wired to actual attendance confirmation + daily OT logs + payroll adjustments
         const conf = confMap.get(emp.id);
         const empDailyRows = periodAttendance.filter(
           (a) => a.employeeId === emp.id && a.workDate.startsWith(periodStr),
@@ -528,7 +582,23 @@ export class PayrollUseCases {
         const otWeekend = empDailyRows.reduce((s, r) => s + Number(r.otWeekendHours), 0);
         const otHoliday = empDailyRows.reduce((s, r) => s + Number(r.otHolidayHours), 0);
         const otNight = empDailyRows.reduce((s, r) => s + Number(r.otNightHours), 0);
-        const workedDays = conf ? Number(conf.workedDays) : standardWorkDays;
+        const workedDays = conf ? Number(conf.workedDays) : effectiveStdDays;
+        const paidLeaveDays = conf ? Number(conf.paidLeaveDays ?? 0) : 0;
+
+        const empAdjs = pendingAdjustments.filter((a) => a.employeeId === emp.id);
+        let taxableAdjustmentVnd = 0;
+        let nonTaxableAdjustmentVnd = 0;
+        let deductionAdjustmentVnd = 0;
+        for (const adj of empAdjs) {
+          appliedAdjustmentIds.push(adj.id);
+          if (adj.direction === 'DEDUCTION') {
+            deductionAdjustmentVnd += adj.amountVnd;
+          } else if (adj.taxTreatment === 'NON_TAXABLE') {
+            nonTaxableAdjustmentVnd += adj.amountVnd;
+          } else {
+            taxableAdjustmentVnd += adj.amountVnd;
+          }
+        }
 
         const calc = strategy.calculate(
           {
@@ -536,9 +606,12 @@ export class PayrollUseCases {
             insuranceSalaryVnd: contract.insuranceSalaryVnd,
             taxableAllowanceVnd: contract.taxableAllowanceVnd,
             nonTaxableAllowanceVnd: contract.nonTaxableAllowanceVnd,
-            standardWorkDays,
+            taxableAdjustmentVnd,
+            nonTaxableAdjustmentVnd,
+            deductionAdjustmentVnd,
+            standardWorkDays: effectiveStdDays,
             workedDays,
-            paidLeaveDays: 0,
+            paidLeaveDays,
             otWeekdayHours: otWeekday,
             otWeekendHours: otWeekend,
             otHolidayHours: otHoliday,
@@ -558,12 +631,15 @@ export class PayrollUseCases {
           payrollRunId: run.id,
           employeeId: emp.id,
           workedDays: String(workedDays),
-          paidLeaveDays: '0.00',
+          paidLeaveDays: String(paidLeaveDays),
           baseSalaryVnd: contract.baseSalaryVnd,
           proratedSalaryVnd: calc.proratedSalaryVnd,
           overtimePayVnd: calc.overtimePayVnd,
           taxableAllowanceVnd: contract.taxableAllowanceVnd,
           nonTaxableAllowanceVnd: contract.nonTaxableAllowanceVnd,
+          taxableAdjustmentVnd: calc.taxableAdjustmentVnd,
+          nonTaxableAdjustmentVnd: calc.nonTaxableAdjustmentVnd,
+          deductionAdjustmentVnd: calc.deductionAdjustmentVnd,
           grossIncomeVnd: calc.grossIncomeVnd,
           employeeBhxhVnd: calc.employeeBhxhVnd,
           employeeBhytVnd: calc.employeeBhytVnd,
@@ -572,8 +648,34 @@ export class PayrollUseCases {
           taxableIncomeVnd: calc.taxableIncomeVnd,
           pitVnd: calc.pitVnd,
           netPayVnd: calc.netPayVnd,
-          snapshotJson: { policyEffectiveFrom: policyRow.effectiveFrom, calculationMode, runType, calc },
+          snapshotJson: {
+            policyEffectiveFrom: policyRow.effectiveFrom,
+            regionCode: targetEntity.regionCode,
+            regionalMinWageVnd: policy.regionalMinWageVnd,
+            calculationMode,
+            runType,
+            adjustments: empAdjs.map((a) => ({
+              id: a.id,
+              type: a.adjustmentType,
+              direction: a.direction,
+              taxTreatment: a.taxTreatment,
+              amountVnd: a.amountVnd,
+              reason: a.reason,
+            })),
+            calc,
+          },
         });
+      }
+
+      for (const adjId of appliedAdjustmentIds) {
+        await db
+          .update(payrollAdjustments)
+          .set({
+            status: 'APPLIED',
+            appliedPayrollRunId: run.id,
+            updatedAt: new Date(),
+          })
+          .where(eq(payrollAdjustments.id, adjId));
       }
 
       const [updatedRun] = await db
@@ -960,16 +1062,18 @@ export class PayrollUseCases {
       });
       if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
 
-      const [[le], slips, allEmps, allDepts, allContracts] = await Promise.all([
+      const [[le], slips, allEmps, allDepts, allContracts, [policyRow]] = await Promise.all([
         db.select().from(legalEntities).where(eq(legalEntities.id, run.legalEntityId)).limit(1),
         db.select().from(payslips).where(eq(payslips.payrollRunId, run.id)),
         db.select().from(employees),
         db.select().from(departments),
         db.select().from(employmentContracts),
+        db.select().from(statutoryPolicies).where(eq(statutoryPolicies.id, run.policyId)).limit(1),
       ]);
 
       const empMap = new Map(allEmps.map((e) => [e.id, e]));
       const deptMap = new Map(allDepts.map((d) => [d.id, d]));
+      const policyCap = policyRow?.baseSalaryCapVnd ?? DEFAULT_VN_2025_POLICY.baseSalaryCapVnd;
 
       const rows: PayslipExportRow[] = slips.map((s) => {
         const emp = empMap.get(s.employeeId);
@@ -983,9 +1087,9 @@ export class PayrollUseCases {
           departmentName: dept?.name ?? '',
           bankName: emp?.bankName ?? 'VCB',
           bankAccountNumber: emp?.bankAccountNumber ?? '',
-          bankBranch: emp?.bankBranch ?? 'CN TP.HCM',
+          bankBranch: emp?.bankBranch ?? '',
           baseSalaryVnd: s.baseSalaryVnd,
-          insuranceSalaryVnd: contract?.insuranceSalaryVnd ?? Math.min(s.baseSalaryVnd, 46_800_000),
+          insuranceSalaryVnd: contract?.insuranceSalaryVnd ?? Math.min(s.baseSalaryVnd, policyCap),
           grossIncomeVnd: s.grossIncomeVnd,
           nonTaxableAllowanceVnd: s.nonTaxableAllowanceVnd,
           employeeBhxhVnd: s.employeeBhxhVnd,
@@ -1077,5 +1181,452 @@ export class PayrollUseCases {
     });
     const mm = String(run.periodMonth).padStart(2, '0');
     return { buffer, fileName: `TNCN_05KK_${run.periodYear}-${mm}.xlsx` };
+  }
+
+  // ============================================================================
+  // Phase B: Statutory Policy CRUD (4 Wage Zones), Payroll Adjustments & Recalculate
+  // ============================================================================
+
+  async listStatutoryPolicies(actor: RequestContextActor) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [rows, lockedRuns] = await Promise.all([
+        db.select().from(statutoryPolicies).orderBy(desc(statutoryPolicies.effectiveFrom)),
+        db
+          .select({ policyId: payrollRuns.policyId })
+          .from(payrollRuns)
+          .where(eq(payrollRuns.status, 'LOCKED')),
+      ]);
+      const lockedPolicyIds = new Set(lockedRuns.map((r) => r.policyId));
+      return rows.map((r) => ({
+        id: r.id,
+        effectiveFrom: r.effectiveFrom,
+        baseSalaryCapVnd: r.baseSalaryCapVnd,
+        regionalMinWageVnd: r.regionalMinWageZone1Vnd ?? r.regionalMinWageVnd,
+        regionalMinWageZone1Vnd: r.regionalMinWageZone1Vnd ?? r.regionalMinWageVnd,
+        regionalMinWageZone2Vnd: r.regionalMinWageZone2Vnd ?? 4_410_000,
+        regionalMinWageZone3Vnd: r.regionalMinWageZone3Vnd ?? 3_860_000,
+        regionalMinWageZone4Vnd: r.regionalMinWageZone4Vnd ?? 3_450_000,
+        personalDeductionVnd: r.personalDeductionVnd,
+        dependentDeductionVnd: r.dependentDeductionVnd,
+        employeeBhxhRate: Number(r.employeeBhxhRate),
+        employeeBhytRate: Number(r.employeeBhytRate),
+        employeeBhtnRate: Number(r.employeeBhtnRate),
+        employerBhxhRate: Number(r.employerBhxhRate),
+        employerBhytRate: Number(r.employerBhytRate),
+        employerBhtnRate: Number(r.employerBhtnRate),
+        employerKpcdRate: Number(r.employerKpcdRate),
+        taxBrackets: r.taxBracketsJson as TaxBracket[],
+        notes: r.notes,
+        isLockedByRun: lockedPolicyIds.has(r.id),
+      }));
+    });
+  }
+
+  async createStatutoryPolicy(
+    actor: RequestContextActor,
+    body: {
+      effectiveFrom: string;
+      baseSalaryCapVnd: number;
+      regionalMinWageZone1Vnd: number;
+      regionalMinWageZone2Vnd: number;
+      regionalMinWageZone3Vnd: number;
+      regionalMinWageZone4Vnd: number;
+      personalDeductionVnd: number;
+      dependentDeductionVnd: number;
+      employeeBhxhRate: number;
+      employeeBhytRate: number;
+      employeeBhtnRate: number;
+      employerBhxhRate: number;
+      employerBhytRate: number;
+      employerBhtnRate: number;
+      employerKpcdRate: number;
+      taxBrackets?: TaxBracket[];
+      notes?: string;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'policy:manage', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: actor.legalEntityId,
+    });
+    if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [created] = await db
+        .insert(statutoryPolicies)
+        .values({
+          enterpriseId: actor.enterpriseId,
+          effectiveFrom: body.effectiveFrom,
+          baseSalaryCapVnd: body.baseSalaryCapVnd,
+          regionalMinWageVnd: body.regionalMinWageZone1Vnd,
+          regionalMinWageZone1Vnd: body.regionalMinWageZone1Vnd,
+          regionalMinWageZone2Vnd: body.regionalMinWageZone2Vnd,
+          regionalMinWageZone3Vnd: body.regionalMinWageZone3Vnd,
+          regionalMinWageZone4Vnd: body.regionalMinWageZone4Vnd,
+          personalDeductionVnd: body.personalDeductionVnd,
+          dependentDeductionVnd: body.dependentDeductionVnd,
+          employeeBhxhRate: body.employeeBhxhRate.toFixed(4),
+          employeeBhytRate: body.employeeBhytRate.toFixed(4),
+          employeeBhtnRate: body.employeeBhtnRate.toFixed(4),
+          employerBhxhRate: body.employerBhxhRate.toFixed(4),
+          employerBhytRate: body.employerBhytRate.toFixed(4),
+          employerBhtnRate: body.employerBhtnRate.toFixed(4),
+          employerKpcdRate: body.employerKpcdRate.toFixed(4),
+          taxBracketsJson: body.taxBrackets ?? DEFAULT_VN_2025_POLICY.taxBrackets,
+          notes: body.notes?.trim() || null,
+        })
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'statutory_policy:create',
+        'statutory_policies',
+        created.id,
+        { effectiveFrom: created.effectiveFrom, baseSalaryCapVnd: created.baseSalaryCapVnd },
+        headers,
+      );
+      return created;
+    });
+  }
+
+  async updateStatutoryPolicy(
+    actor: RequestContextActor,
+    policyId: string,
+    body: Partial<{
+      effectiveFrom: string;
+      baseSalaryCapVnd: number;
+      regionalMinWageZone1Vnd: number;
+      regionalMinWageZone2Vnd: number;
+      regionalMinWageZone3Vnd: number;
+      regionalMinWageZone4Vnd: number;
+      personalDeductionVnd: number;
+      dependentDeductionVnd: number;
+      employeeBhxhRate: number;
+      employeeBhytRate: number;
+      employeeBhtnRate: number;
+      employerBhxhRate: number;
+      employerBhytRate: number;
+      employerBhtnRate: number;
+      employerKpcdRate: number;
+      taxBrackets: TaxBracket[];
+      notes: string;
+    }>,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'policy:manage', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: actor.legalEntityId,
+    });
+    if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [existing] = await db
+        .select()
+        .from(statutoryPolicies)
+        .where(eq(statutoryPolicies.id, policyId))
+        .limit(1);
+      if (!existing) throw new BadRequestException('Không tìm thấy Chính sách pháp lý.');
+
+      const [lockedUse] = await db
+        .select({ id: payrollRuns.id })
+        .from(payrollRuns)
+        .where(and(eq(payrollRuns.policyId, policyId), eq(payrollRuns.status, 'LOCKED')))
+        .limit(1);
+      if (lockedUse) {
+        throw new BadRequestException(
+          'Chính sách này đã được ghim bởi kỳ lương LOCKED bất biến (ADR-0004). Vui lòng tạo phiên bản chính sách mới theo ngày hiệu lực mới.',
+        );
+      }
+
+      const nextZone1 = body.regionalMinWageZone1Vnd ?? existing.regionalMinWageZone1Vnd;
+      const [updated] = await db
+        .update(statutoryPolicies)
+        .set({
+          effectiveFrom: body.effectiveFrom ?? existing.effectiveFrom,
+          baseSalaryCapVnd: body.baseSalaryCapVnd ?? existing.baseSalaryCapVnd,
+          regionalMinWageVnd: nextZone1,
+          regionalMinWageZone1Vnd: nextZone1,
+          regionalMinWageZone2Vnd: body.regionalMinWageZone2Vnd ?? existing.regionalMinWageZone2Vnd,
+          regionalMinWageZone3Vnd: body.regionalMinWageZone3Vnd ?? existing.regionalMinWageZone3Vnd,
+          regionalMinWageZone4Vnd: body.regionalMinWageZone4Vnd ?? existing.regionalMinWageZone4Vnd,
+          personalDeductionVnd: body.personalDeductionVnd ?? existing.personalDeductionVnd,
+          dependentDeductionVnd: body.dependentDeductionVnd ?? existing.dependentDeductionVnd,
+          employeeBhxhRate:
+            typeof body.employeeBhxhRate === 'number'
+              ? body.employeeBhxhRate.toFixed(4)
+              : existing.employeeBhxhRate,
+          employeeBhytRate:
+            typeof body.employeeBhytRate === 'number'
+              ? body.employeeBhytRate.toFixed(4)
+              : existing.employeeBhytRate,
+          employeeBhtnRate:
+            typeof body.employeeBhtnRate === 'number'
+              ? body.employeeBhtnRate.toFixed(4)
+              : existing.employeeBhtnRate,
+          employerBhxhRate:
+            typeof body.employerBhxhRate === 'number'
+              ? body.employerBhxhRate.toFixed(4)
+              : existing.employerBhxhRate,
+          employerBhytRate:
+            typeof body.employerBhytRate === 'number'
+              ? body.employerBhytRate.toFixed(4)
+              : existing.employerBhytRate,
+          employerBhtnRate:
+            typeof body.employerBhtnRate === 'number'
+              ? body.employerBhtnRate.toFixed(4)
+              : existing.employerBhtnRate,
+          employerKpcdRate:
+            typeof body.employerKpcdRate === 'number'
+              ? body.employerKpcdRate.toFixed(4)
+              : existing.employerKpcdRate,
+          taxBracketsJson: body.taxBrackets ?? existing.taxBracketsJson,
+          notes: body.notes !== undefined ? body.notes.trim() || null : existing.notes,
+        })
+        .where(eq(statutoryPolicies.id, policyId))
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'statutory_policy:update',
+        'statutory_policies',
+        updated.id,
+        { effectiveFrom: updated.effectiveFrom },
+        headers,
+      );
+      return updated;
+    });
+  }
+
+  async listPayrollAdjustments(
+    actor: RequestContextActor,
+    query?: { periodYear?: number; periodMonth?: number; legalEntityId?: string },
+  ) {
+    const auth = authorizeAction(actor, 'payroll:read', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: actor.legalEntityId,
+    });
+    if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [rows, allEmps, allEntities] = await Promise.all([
+        db.select().from(payrollAdjustments).orderBy(desc(payrollAdjustments.createdAt)),
+        db.select().from(employees),
+        db.select().from(legalEntities),
+      ]);
+      const empMap = new Map(allEmps.map((e) => [e.id, e]));
+      const leMap = new Map(allEntities.map((le) => [le.id, le]));
+
+      return rows
+        .filter((a) => {
+          if (actor.legalEntityId && a.legalEntityId !== actor.legalEntityId) return false;
+          if (!actor.allowedLegalEntityIds.includes(a.legalEntityId)) return false;
+          if (query?.legalEntityId && query.legalEntityId !== 'ALL' && a.legalEntityId !== query.legalEntityId) {
+            return false;
+          }
+          if (query?.periodYear && a.periodYear !== query.periodYear) return false;
+          if (query?.periodMonth && a.periodMonth !== query.periodMonth) return false;
+          return true;
+        })
+        .map((a) => {
+          const emp = empMap.get(a.employeeId);
+          const le = leMap.get(a.legalEntityId);
+          return {
+            ...a,
+            createdAt: a.createdAt.toISOString(),
+            updatedAt: a.updatedAt.toISOString(),
+            employeeCode: emp?.employeeCode ?? '',
+            employeeName: emp ? `${emp.lastName} ${emp.firstName}` : '',
+            legalEntityCode: le?.code ?? '',
+          };
+        });
+    });
+  }
+
+  async createPayrollAdjustment(
+    actor: RequestContextActor,
+    body: {
+      legalEntityId: string;
+      employeeId: string;
+      periodYear: number;
+      periodMonth: number;
+      adjustmentType: 'BONUS' | 'COMMISSION' | 'RETRO_PAY' | 'ADVANCE_RECOVERY' | 'DEDUCTION';
+      direction: 'ADDITION' | 'DEDUCTION';
+      taxTreatment: 'TAXABLE' | 'NON_TAXABLE';
+      amountVnd: number;
+      reason: string;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'payroll:calculate', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: body.legalEntityId,
+    });
+    if (!auth.allowed && actor.role !== 'TENANT_ADMIN') {
+      throw new ForbiddenException(auth.guidedError);
+    }
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [emp] = await db
+        .select()
+        .from(employees)
+        .where(eq(employees.id, body.employeeId))
+        .limit(1);
+      if (!emp || emp.legalEntityId !== body.legalEntityId) {
+        throw new BadRequestException('Nhân sự không tồn tại hoặc không thuộc Pháp nhân đã chọn.');
+      }
+
+      const [lockedRun] = await db
+        .select({ id: payrollRuns.id })
+        .from(payrollRuns)
+        .where(
+          and(
+            eq(payrollRuns.legalEntityId, body.legalEntityId),
+            eq(payrollRuns.periodYear, body.periodYear),
+            eq(payrollRuns.periodMonth, body.periodMonth),
+            eq(payrollRuns.status, 'LOCKED'),
+          ),
+        )
+        .limit(1);
+      if (lockedRun) {
+        throw new BadRequestException(
+          `Kỳ lương ${body.periodMonth}/${body.periodYear} đã LOCKED bất biến. Vui lòng tạo khoản điều chỉnh cho kỳ tiếp theo.`,
+        );
+      }
+
+      const [created] = await db
+        .insert(payrollAdjustments)
+        .values({
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: body.legalEntityId,
+          employeeId: body.employeeId,
+          periodYear: body.periodYear,
+          periodMonth: body.periodMonth,
+          adjustmentType: body.adjustmentType,
+          direction: body.direction,
+          taxTreatment: body.direction === 'DEDUCTION' ? 'NON_TAXABLE' : body.taxTreatment,
+          amountVnd: body.amountVnd,
+          reason: body.reason.trim(),
+          status: 'PENDING',
+          createdBy: actor.email,
+        })
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'payroll_adjustment:create',
+        'payroll_adjustments',
+        created.id,
+        {
+          employeeCode: emp.employeeCode,
+          period: `${body.periodYear}-${String(body.periodMonth).padStart(2, '0')}`,
+          adjustmentType: created.adjustmentType,
+          direction: created.direction,
+          amountVnd: created.amountVnd,
+        },
+        headers,
+      );
+      return created;
+    });
+  }
+
+  async cancelPayrollAdjustment(
+    actor: RequestContextActor,
+    adjustmentId: string,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [existing] = await db
+        .select()
+        .from(payrollAdjustments)
+        .where(eq(payrollAdjustments.id, adjustmentId))
+        .limit(1);
+      if (!existing) throw new BadRequestException('Không tìm thấy khoản điều chỉnh lương.');
+
+      const auth = authorizeAction(actor, 'payroll:calculate', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: existing.legalEntityId,
+      });
+      if (!auth.allowed && actor.role !== 'TENANT_ADMIN') {
+        throw new ForbiddenException(auth.guidedError);
+      }
+
+      if (existing.appliedPayrollRunId) {
+        const [run] = await db
+          .select({ status: payrollRuns.status })
+          .from(payrollRuns)
+          .where(eq(payrollRuns.id, existing.appliedPayrollRunId))
+          .limit(1);
+        if (run?.status === 'LOCKED') {
+          throw new BadRequestException('Khoản điều chỉnh đã được chốt trong kỳ lương LOCKED, không thể hủy.');
+        }
+      }
+
+      const [cancelled] = await db
+        .update(payrollAdjustments)
+        .set({ status: 'CANCELLED', appliedPayrollRunId: null, updatedAt: new Date() })
+        .where(eq(payrollAdjustments.id, adjustmentId))
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'payroll_adjustment:cancel',
+        'payroll_adjustments',
+        adjustmentId,
+        { amountVnd: existing.amountVnd, reason: existing.reason },
+        headers,
+      );
+      return cancelled;
+    });
+  }
+
+  /**
+   * Recalculates a DRAFT or CALCULATED payroll run in place:
+   * Releases previously applied adjustments back to PENDING, wipes draft payslips,
+   * and recalculates using the latest attendance confirmations + adjustments + regional min wage.
+   */
+  async recalculateRun(
+    actor: RequestContextActor,
+    runId: string,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const existingMeta = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [run] = await db.select().from(payrollRuns).where(eq(payrollRuns.id, runId)).limit(1);
+      if (!run) throw new BadRequestException('Không tìm thấy kỳ lương.');
+
+      const auth = authorizeAction(actor, 'payroll:calculate', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: run.legalEntityId,
+      });
+      if (!auth.allowed && actor.role !== 'TENANT_ADMIN') {
+        throw new ForbiddenException(auth.guidedError);
+      }
+
+      if (run.status !== 'DRAFT' && run.status !== 'CALCULATED') {
+        throw new BadRequestException(
+          `Chỉ có thể tính lại kỳ lương ở trạng thái DRAFT hoặc CALCULATED (hiện tại: ${run.status}).`,
+        );
+      }
+
+      await db
+        .update(payrollAdjustments)
+        .set({ status: 'PENDING', appliedPayrollRunId: null, updatedAt: new Date() })
+        .where(eq(payrollAdjustments.appliedPayrollRunId, run.id));
+      await db.delete(payrollRuns).where(eq(payrollRuns.id, run.id));
+
+      return {
+        legalEntityId: run.legalEntityId,
+        periodYear: run.periodYear,
+        periodMonth: run.periodMonth,
+        standardWorkDays: run.standardWorkDays,
+        calculationMode: run.calculationMode as PayrollCalculationMode,
+        runType: run.runType as PayrollRunType,
+      };
+    });
+
+    return this.calculateRun(actor, existingMeta, headers);
   }
 }

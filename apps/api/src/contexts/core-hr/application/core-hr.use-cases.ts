@@ -30,6 +30,7 @@ import {
   payrollRuns,
   payslips,
   ssoOutboxEvents,
+  statutoryPolicies,
 } from '../../../infrastructure/db/schema';
 import { ActorResolverService } from '../../iam/infrastructure/actor-resolver.service';
 import { authorizeAction, getRoleScope } from '../../iam/domain/rbac-policy';
@@ -41,6 +42,7 @@ import {
 import {
   evaluateContractExpiry,
   recommendNextContractType,
+  validateContractRenewal,
   validateEntityTransfer,
 } from '../domain/contract-and-transfer';
 import {
@@ -454,9 +456,12 @@ export class CoreHrUseCases {
       role?: SystemRole;
       dependentsCount?: number;
       baseSalaryVnd: number;
+      insuranceSalaryVnd?: number;
+      taxableAllowanceVnd?: number;
+      nonTaxableAllowanceVnd?: number;
       contractType: ContractType;
-      nationalId?: string;
-      phone?: string;
+      nationalId: string;
+      phone: string;
       bankName?: string;
       bankAccountNumber?: string;
       bankBranch?: string;
@@ -493,6 +498,14 @@ export class CoreHrUseCases {
           throw new ForbiddenException(entitlement.guidedError);
         }
 
+        // Read Enterprise's active effective-dated statutory policy for BHXH/BHYT salary cap (zero hardcoded cap)
+        const [activePolicy] = await db
+          .select({ baseSalaryCapVnd: statutoryPolicies.baseSalaryCapVnd })
+          .from(statutoryPolicies)
+          .orderBy(desc(statutoryPolicies.effectiveFrom))
+          .limit(1);
+        const bhxhCapVnd = activePolicy?.baseSalaryCapVnd ?? body.baseSalaryVnd;
+
         const employeeCode = body.employeeCode.trim().toUpperCase();
         const email = body.email.trim().toLowerCase();
 
@@ -512,11 +525,11 @@ export class CoreHrUseCases {
             hireDate,
             dependentsCount: body.dependentsCount ?? 0,
             sourceVersion: 1,
-            nationalId: body.nationalId ?? `07929${String(Date.now()).slice(-7)}`,
-            phone: body.phone ?? `0909${String(Date.now()).slice(-6)}`,
+            nationalId: body.nationalId.trim(),
+            phone: body.phone.trim(),
             bankName: body.bankName ?? 'VCB',
-            bankAccountNumber: body.bankAccountNumber ?? '',
-            bankBranch: body.bankBranch ?? 'CN TP.HCM',
+            bankAccountNumber: body.bankAccountNumber?.trim() ?? '',
+            bankBranch: body.bankBranch?.trim() ?? '',
           })
           .returning();
 
@@ -542,9 +555,12 @@ export class CoreHrUseCases {
           startDate: hireDate,
           endDate,
           baseSalaryVnd: body.baseSalaryVnd,
-          insuranceSalaryVnd: Math.min(body.baseSalaryVnd, 46_800_000),
-          taxableAllowanceVnd: 1_000_000,
-          nonTaxableAllowanceVnd: 730_000,
+          insuranceSalaryVnd:
+            typeof body.insuranceSalaryVnd === 'number'
+              ? body.insuranceSalaryVnd
+              : Math.min(body.baseSalaryVnd, bhxhCapVnd),
+          taxableAllowanceVnd: body.taxableAllowanceVnd ?? 0,
+          nonTaxableAllowanceVnd: body.nonTaxableAllowanceVnd ?? 0,
           priorFixedTermCount: 0,
           status: 'ACTIVE',
         });
@@ -566,7 +582,7 @@ export class CoreHrUseCases {
           legalEntityId: body.legalEntityId,
           employeeId: createdEmp.id,
           period: currentPeriod,
-          workedDays: '22.00',
+          workedDays: '0.00',
           lateMinutes: 0,
           otHours: '0.00',
           approvedEarlyLateCount: 0,
@@ -1215,5 +1231,604 @@ export class CoreHrUseCases {
     ]);
     const plain = decryptWithKey(ciphertext, doc.ivHex, doc.authTagHex, key);
     return { doc, plain };
+  }
+
+  // ============================================================================
+  // Phase B: Self-Service Legal Entities, Departments, Employee Edit & Contract Renewal
+  // ============================================================================
+
+  async listLegalEntities(actor: RequestContextActor) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [entities, allDepts, allEmps] = await Promise.all([
+        db.select().from(legalEntities).orderBy(legalEntities.code),
+        db.select().from(departments),
+        db.select({ id: employees.id, legalEntityId: employees.legalEntityId, status: employees.status }).from(employees),
+      ]);
+      return entities.map((le) => ({
+        ...le,
+        departmentCount: allDepts.filter((d) => d.legalEntityId === le.id).length,
+        activeEmployeeCount: allEmps.filter((e) => e.legalEntityId === le.id && e.status === 'ACTIVE').length,
+      }));
+    });
+  }
+
+  async createLegalEntity(
+    actor: RequestContextActor,
+    body: {
+      code: string;
+      name: string;
+      taxCode: string;
+      address?: string;
+      regionCode: 'I' | 'II' | 'III' | 'IV';
+      isDefault?: boolean;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'entity:manage', {
+      enterpriseId: actor.enterpriseId,
+    });
+    if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const existing = await db.select().from(legalEntities);
+      const code = body.code.trim().toUpperCase();
+      if (existing.some((e) => e.code.toUpperCase() === code)) {
+        throw new BadRequestException(`Mã Pháp nhân "${code}" đã tồn tại trong Enterprise.`);
+      }
+
+      if (existing.length >= 1) {
+        const snapshot = await this.actorResolver.getEntitlementSnapshot(db, actor.enterpriseId);
+        const entitlement = evaluateEntitlementCeiling({
+          snapshot,
+          requiredModule: 'MULTI_ENTITY',
+          action: 'legal_entity:create',
+          isMutation: true,
+          actorRole: actor.role,
+          now: new Date(),
+        });
+        if (!entitlement.allowed) throw new ForbiddenException(entitlement.guidedError);
+      }
+
+      if (body.isDefault) {
+        await db.update(legalEntities).set({ isDefault: false });
+      }
+
+      const [created] = await db
+        .insert(legalEntities)
+        .values({
+          enterpriseId: actor.enterpriseId,
+          code,
+          name: body.name.trim(),
+          taxCode: body.taxCode.trim(),
+          address: body.address?.trim() || null,
+          regionCode: body.regionCode,
+          isDefault: body.isDefault ?? existing.length === 0,
+        })
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'legal_entity:create',
+        'legal_entities',
+        created.id,
+        { code: created.code, regionCode: created.regionCode },
+        headers,
+      );
+      return created;
+    });
+  }
+
+  async updateLegalEntity(
+    actor: RequestContextActor,
+    legalEntityId: string,
+    body: {
+      code?: string;
+      name?: string;
+      taxCode?: string;
+      address?: string;
+      regionCode?: 'I' | 'II' | 'III' | 'IV';
+      isDefault?: boolean;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'entity:manage', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId,
+    });
+    if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [existing] = await db
+        .select()
+        .from(legalEntities)
+        .where(eq(legalEntities.id, legalEntityId))
+        .limit(1);
+      if (!existing) throw new BadRequestException('Không tìm thấy Pháp nhân.');
+
+      if (body.isDefault) {
+        await db.update(legalEntities).set({ isDefault: false });
+      }
+
+      const [updated] = await db
+        .update(legalEntities)
+        .set({
+          code: body.code ? body.code.trim().toUpperCase() : existing.code,
+          name: body.name ? body.name.trim() : existing.name,
+          taxCode: body.taxCode ? body.taxCode.trim() : existing.taxCode,
+          address: body.address !== undefined ? body.address.trim() || null : existing.address,
+          regionCode: body.regionCode ?? existing.regionCode,
+          isDefault: body.isDefault ?? existing.isDefault,
+        })
+        .where(eq(legalEntities.id, legalEntityId))
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'legal_entity:update',
+        'legal_entities',
+        updated.id,
+        { code: updated.code, regionCode: updated.regionCode },
+        headers,
+      );
+      return updated;
+    });
+  }
+
+  async deleteLegalEntity(
+    actor: RequestContextActor,
+    legalEntityId: string,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'entity:manage', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId,
+    });
+    if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [existing] = await db
+        .select()
+        .from(legalEntities)
+        .where(eq(legalEntities.id, legalEntityId))
+        .limit(1);
+      if (!existing) throw new BadRequestException('Không tìm thấy Pháp nhân.');
+
+      const [empRows, deptRows] = await Promise.all([
+        db.select({ id: employees.id }).from(employees).where(eq(employees.legalEntityId, legalEntityId)).limit(1),
+        db.select({ id: departments.id }).from(departments).where(eq(departments.legalEntityId, legalEntityId)).limit(1),
+      ]);
+      if (empRows.length > 0 || deptRows.length > 0) {
+        throw new BadRequestException(
+          'Không thể xóa Pháp nhân đang có Phòng ban hoặc Nhân sự trực thuộc. Hãy điều chuyển nhân sự trước.',
+        );
+      }
+
+      await db.delete(legalEntities).where(eq(legalEntities.id, legalEntityId));
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'legal_entity:delete',
+        'legal_entities',
+        legalEntityId,
+        { code: existing.code },
+        headers,
+      );
+      return { deleted: true, id: legalEntityId };
+    });
+  }
+
+  async listDepartments(actor: RequestContextActor, legalEntityId?: string) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [allDepts, allEntities, allEmps] = await Promise.all([
+        db.select().from(departments).orderBy(departments.code),
+        db.select().from(legalEntities),
+        db.select({ id: employees.id, departmentId: employees.departmentId, firstName: employees.firstName, lastName: employees.lastName, status: employees.status }).from(employees),
+      ]);
+      const leMap = new Map(allEntities.map((e) => [e.id, e]));
+      const empMap = new Map(allEmps.map((e) => [e.id, e]));
+
+      return allDepts
+        .filter((d) => {
+          if (legalEntityId && legalEntityId !== 'ALL' && d.legalEntityId !== legalEntityId) return false;
+          if (actor.legalEntityId && d.legalEntityId !== actor.legalEntityId) return false;
+          return actor.allowedLegalEntityIds.includes(d.legalEntityId);
+        })
+        .map((d) => {
+          const le = leMap.get(d.legalEntityId);
+          const mgr = d.managerEmployeeId ? empMap.get(d.managerEmployeeId) : undefined;
+          return {
+            ...d,
+            legalEntityCode: le?.code ?? '',
+            legalEntityName: le?.name ?? '',
+            managerName: mgr ? `${mgr.lastName} ${mgr.firstName}` : null,
+            employeeCount: allEmps.filter((e) => e.departmentId === d.id && e.status === 'ACTIVE').length,
+          };
+        });
+    });
+  }
+
+  async createDepartment(
+    actor: RequestContextActor,
+    body: {
+      legalEntityId: string;
+      parentId?: string | null;
+      code: string;
+      name: string;
+      managerEmployeeId?: string | null;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'employee:write', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: body.legalEntityId,
+    });
+    if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const code = body.code.trim().toUpperCase();
+      const [dup] = await db
+        .select({ id: departments.id })
+        .from(departments)
+        .where(and(eq(departments.legalEntityId, body.legalEntityId), eq(departments.code, code)))
+        .limit(1);
+      if (dup) {
+        throw new BadRequestException(`Mã phòng ban "${code}" đã tồn tại trong Pháp nhân này.`);
+      }
+
+      const [created] = await db
+        .insert(departments)
+        .values({
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: body.legalEntityId,
+          parentId: body.parentId ?? null,
+          code,
+          name: body.name.trim(),
+          managerEmployeeId: body.managerEmployeeId ?? null,
+        })
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'department:create',
+        'departments',
+        created.id,
+        { code: created.code, legalEntityId: created.legalEntityId },
+        headers,
+      );
+      return created;
+    });
+  }
+
+  async updateDepartment(
+    actor: RequestContextActor,
+    departmentId: string,
+    body: {
+      parentId?: string | null;
+      code?: string;
+      name?: string;
+      managerEmployeeId?: string | null;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [existing] = await db
+        .select()
+        .from(departments)
+        .where(eq(departments.id, departmentId))
+        .limit(1);
+      if (!existing) throw new BadRequestException('Không tìm thấy Phòng ban.');
+
+      const auth = authorizeAction(actor, 'employee:write', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: existing.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      if (body.parentId === departmentId) {
+        throw new BadRequestException('Phòng ban không thể tự làm phòng ban cha của chính nó.');
+      }
+
+      const [updated] = await db
+        .update(departments)
+        .set({
+          parentId: body.parentId !== undefined ? body.parentId : existing.parentId,
+          code: body.code ? body.code.trim().toUpperCase() : existing.code,
+          name: body.name ? body.name.trim() : existing.name,
+          managerEmployeeId:
+            body.managerEmployeeId !== undefined ? body.managerEmployeeId : existing.managerEmployeeId,
+        })
+        .where(eq(departments.id, departmentId))
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'department:update',
+        'departments',
+        updated.id,
+        { code: updated.code, name: updated.name },
+        headers,
+      );
+      return updated;
+    });
+  }
+
+  async deleteDepartment(
+    actor: RequestContextActor,
+    departmentId: string,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [existing] = await db
+        .select()
+        .from(departments)
+        .where(eq(departments.id, departmentId))
+        .limit(1);
+      if (!existing) throw new BadRequestException('Không tìm thấy Phòng ban.');
+
+      const auth = authorizeAction(actor, 'employee:write', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: existing.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const [empInDept] = await db
+        .select({ id: employees.id })
+        .from(employees)
+        .where(eq(employees.departmentId, departmentId))
+        .limit(1);
+      if (empInDept) {
+        throw new BadRequestException('Không thể xóa Phòng ban đang có nhân sự. Hãy chuyển nhân sự sang phòng ban khác trước.');
+      }
+
+      await db.delete(departments).where(eq(departments.id, departmentId));
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'department:delete',
+        'departments',
+        departmentId,
+        { code: existing.code },
+        headers,
+      );
+      return { deleted: true, id: departmentId };
+    });
+  }
+
+  async updateEmployee(
+    actor: RequestContextActor,
+    employeeId: string,
+    body: {
+      firstName?: string;
+      lastName?: string;
+      jobTitle?: string;
+      departmentId?: string | null;
+      role?: SystemRole;
+      dependentsCount?: number;
+      nationalId?: string;
+      phone?: string;
+      bankName?: string;
+      bankAccountNumber?: string;
+      bankBranch?: string;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const { updated, outboxId, payload } = await this.dbService.withTenantTx(
+      actor.enterpriseId,
+      async (db) => {
+        const [emp] = await db.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
+        if (!emp) throw new BadRequestException('Không tìm thấy hồ sơ nhân sự.');
+
+        const auth = authorizeAction(actor, 'employee:write', {
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: emp.legalEntityId,
+        });
+        if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+        if (body.departmentId) {
+          const [dept] = await db
+            .select()
+            .from(departments)
+            .where(eq(departments.id, body.departmentId))
+            .limit(1);
+          if (!dept || dept.legalEntityId !== emp.legalEntityId) {
+            throw new BadRequestException('Phòng ban phải thuộc cùng Pháp nhân với nhân sự.');
+          }
+        }
+
+        const nextVersion = emp.sourceVersion + 1;
+        const [saved] = await db
+          .update(employees)
+          .set({
+            firstName: body.firstName?.trim() ?? emp.firstName,
+            lastName: body.lastName?.trim() ?? emp.lastName,
+            jobTitle: body.jobTitle?.trim() ?? emp.jobTitle,
+            departmentId: body.departmentId !== undefined ? body.departmentId : emp.departmentId,
+            role: body.role ?? emp.role,
+            dependentsCount: body.dependentsCount ?? emp.dependentsCount,
+            nationalId: body.nationalId?.trim() ?? emp.nationalId,
+            phone: body.phone?.trim() ?? emp.phone,
+            bankName: body.bankName ?? emp.bankName,
+            bankAccountNumber:
+              body.bankAccountNumber !== undefined
+                ? body.bankAccountNumber.trim()
+                : emp.bankAccountNumber,
+            bankBranch:
+              body.bankBranch !== undefined ? body.bankBranch.trim() : emp.bankBranch,
+            sourceVersion: nextVersion,
+            updatedAt: new Date(),
+          })
+          .where(eq(employees.id, emp.id))
+          .returning();
+
+        const operationId = `op-upd-${saved.employeeCode}-${Date.now()}`;
+        const outboxPayload: HrmIdentityEventPayload = {
+          operationId,
+          tenantSlug: actor.enterpriseSlug,
+          employeeCode: saved.employeeCode,
+          sourceVersion: nextVersion,
+          eventType: 'EMPLOYEE_UPDATED',
+          email: saved.email,
+          firstName: saved.firstName,
+          lastName: saved.lastName,
+        };
+        const [outboxRow] = await db
+          .insert(ssoOutboxEvents)
+          .values({
+            enterpriseId: actor.enterpriseId,
+            tenantSlug: actor.enterpriseSlug,
+            operationId,
+            employeeCode: saved.employeeCode,
+            sourceVersion: nextVersion,
+            eventType: 'EMPLOYEE_UPDATED',
+            payloadJson: outboxPayload,
+            status: 'PENDING',
+            attempts: 0,
+          })
+          .returning();
+
+        await this.actorResolver.recordAudit(
+          db,
+          actor,
+          'employee:update',
+          'employees',
+          saved.id,
+          { employeeCode: saved.employeeCode, sourceVersion: nextVersion, fields: Object.keys(body) },
+          headers,
+        );
+
+        return { updated: saved, outboxId: outboxRow.id, payload: outboxPayload };
+      },
+    );
+
+    try {
+      const hmacSecret = await this.vaultKms.getEnterpriseHmacSecret(actor.enterpriseId);
+      const push = await this.ssoPort.pushIdentityEvent(payload, payload.operationId, hmacSecret);
+      await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+        await db
+          .update(ssoOutboxEvents)
+          .set({
+            attempts: 1,
+            status: push.outcome === 'PROCESSED' ? 'SENT' : 'RETRYING',
+            sentAt: push.outcome === 'PROCESSED' ? new Date() : null,
+            nextRetryAt: push.outcome === 'PROCESSED' ? null : new Date(Date.now() + 30_000),
+            lastError: push.error ?? null,
+          })
+          .where(eq(ssoOutboxEvents.id, outboxId));
+      });
+    } catch {
+      // Background outbox worker handles retry
+    }
+
+    return updated;
+  }
+
+  async renewContract(
+    actor: RequestContextActor,
+    employeeId: string,
+    body: {
+      contractNumber?: string;
+      contractType: ContractType;
+      startDate: string;
+      endDate?: string | null;
+      baseSalaryVnd: number;
+      insuranceSalaryVnd?: number;
+      taxableAllowanceVnd?: number;
+      nonTaxableAllowanceVnd?: number;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [emp] = await db.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
+      if (!emp) throw new BadRequestException('Không tìm thấy nhân sự.');
+
+      const auth = authorizeAction(actor, 'contract:write', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: emp.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const existingContracts = await db
+        .select()
+        .from(employmentContracts)
+        .where(eq(employmentContracts.employeeId, emp.id))
+        .orderBy(desc(employmentContracts.startDate));
+      const activeContract = existingContracts.find((c) => c.status === 'ACTIVE') ?? existingContracts[0] ?? null;
+
+      const validation = validateContractRenewal({
+        employeeStatus: emp.status as 'ACTIVE' | 'TERMINATED' | 'ON_LEAVE',
+        currentContractType: (activeContract?.contractType as ContractType) ?? null,
+        currentPriorFixedTermCount: activeContract?.priorFixedTermCount ?? 0,
+        nextContractType: body.contractType,
+        startDate: body.startDate,
+        endDate: body.endDate ?? null,
+      });
+      if (!validation.valid) {
+        throw new BadRequestException(validation.reason);
+      }
+
+      const [activePolicy] = await db
+        .select({ baseSalaryCapVnd: statutoryPolicies.baseSalaryCapVnd })
+        .from(statutoryPolicies)
+        .orderBy(desc(statutoryPolicies.effectiveFrom))
+        .limit(1);
+      const bhxhCapVnd = activePolicy?.baseSalaryCapVnd ?? body.baseSalaryVnd;
+
+      if (activeContract && activeContract.status === 'ACTIVE') {
+        await db
+          .update(employmentContracts)
+          .set({ status: 'RENEWED' })
+          .where(eq(employmentContracts.id, activeContract.id));
+      }
+
+      const contractNumber =
+        body.contractNumber?.trim() ||
+        `HĐLĐ-${emp.employeeCode}-${body.startDate.slice(0, 7)}-${Date.now().toString().slice(-3)}`;
+
+      const [created] = await db
+        .insert(employmentContracts)
+        .values({
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: emp.legalEntityId,
+          employeeId: emp.id,
+          contractNumber,
+          contractType: body.contractType,
+          startDate: body.startDate,
+          endDate: validation.normalizedEndDate,
+          baseSalaryVnd: body.baseSalaryVnd,
+          insuranceSalaryVnd:
+            typeof body.insuranceSalaryVnd === 'number'
+              ? body.insuranceSalaryVnd
+              : Math.min(body.baseSalaryVnd, bhxhCapVnd),
+          taxableAllowanceVnd: body.taxableAllowanceVnd ?? activeContract?.taxableAllowanceVnd ?? 0,
+          nonTaxableAllowanceVnd:
+            body.nonTaxableAllowanceVnd ?? activeContract?.nonTaxableAllowanceVnd ?? 0,
+          priorFixedTermCount: validation.nextPriorFixedTermCount,
+          status: 'ACTIVE',
+        })
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'contract:renew',
+        'employment_contracts',
+        created.id,
+        {
+          employeeId: emp.id,
+          employeeCode: emp.employeeCode,
+          previousContractId: activeContract?.id ?? null,
+          contractType: created.contractType,
+          priorFixedTermCount: created.priorFixedTermCount,
+          baseSalaryVnd: created.baseSalaryVnd,
+        },
+        headers,
+      );
+
+      return created;
+    });
   }
 }

@@ -3,5 +3,8 @@ node_modules
 dist
 .env
 .env.local
+.env.prod
+.env.*.local
+infra/backups/
 *.tsbuildinfo
 coverage

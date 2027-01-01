@@ -1,10 +1,8 @@
 import type { GuidedAccessRequestError } from '@qhrm/shared';
 
-export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4100';
-
 export interface ApiContextHeaders {
-  actorEmail: string;
-  bearerToken?: string;
+  authMode?: 'oidc' | 'local';
+  actorEmail?: string;
   enterpriseId?: string;
   legalEntityId?: string | 'ALL';
 }
@@ -16,14 +14,31 @@ export class GuidedAccessException extends Error {
   }
 }
 
+export class UnauthorizedSessionException extends Error {
+  constructor(message = 'Phiên đăng nhập SSO đã hết hạn. Vui lòng đăng nhập lại.') {
+    super(message);
+    this.name = 'UnauthorizedSessionException';
+  }
+}
+
+/**
+ * Rewrites `/api/v1/...` -> `/api/proxy/v1/...` so every browser call flows through
+ * the Next.js BFF Proxy, which attaches the HttpOnly AES-256-GCM encrypted OIDC Bearer JWT
+ * server-side without ever exposing tokens to client JavaScript.
+ */
+function resolveProxyUrl(path: string): string {
+  if (path.startsWith('/api/v1/')) {
+    return `/api/proxy/${path.slice('/api/'.length)}`;
+  }
+  return path;
+}
+
 export function buildApiHeaders(
   ctx: ApiContextHeaders,
   extra: Record<string, string> = {},
 ): Record<string, string> {
   return {
-    ...(ctx.bearerToken
-      ? { Authorization: `Bearer ${ctx.bearerToken}` }
-      : { 'x-actor-email': ctx.actorEmail }),
+    ...(ctx.authMode === 'local' && ctx.actorEmail ? { 'x-actor-email': ctx.actorEmail } : {}),
     ...(ctx.enterpriseId ? { 'x-enterprise-id': ctx.enterpriseId } : {}),
     ...(ctx.legalEntityId ? { 'x-legal-entity-id': ctx.legalEntityId } : {}),
     ...extra,
@@ -32,6 +47,9 @@ export function buildApiHeaders(
 
 async function parseApiError(res: Response): Promise<never> {
   const body = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    throw new UnauthorizedSessionException(body?.message);
+  }
   if (
     res.status === 403 &&
     body &&
@@ -58,9 +76,10 @@ export async function apiRequest<T>(
     ...((options.headers as Record<string, string>) ?? {}),
   });
 
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(resolveProxyUrl(path), {
     ...options,
     headers,
+    credentials: 'same-origin',
     cache: 'no-store',
   });
 
@@ -76,8 +95,9 @@ export async function apiDownloadBlob(
   ctx: ApiContextHeaders,
   fallbackFileName: string,
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(resolveProxyUrl(path), {
     headers: buildApiHeaders(ctx),
+    credentials: 'same-origin',
     cache: 'no-store',
   });
   if (!res.ok) {
@@ -100,8 +120,9 @@ export async function apiFetchProtectedImage(
   path: string,
   ctx: ApiContextHeaders,
 ): Promise<{ objectUrl: string; totalPages: number; renderer: string }> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(resolveProxyUrl(path), {
     headers: buildApiHeaders(ctx),
+    credentials: 'same-origin',
     cache: 'no-store',
   });
   if (!res.ok) {

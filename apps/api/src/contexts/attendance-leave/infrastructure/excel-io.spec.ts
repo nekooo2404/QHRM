@@ -77,4 +77,56 @@ describe('Vietnam Enterprise Excel Import / Export (ZKTeco, VCB/TCB/BIDV UNC, BH
     expect(parsedVcb.worksheets[0].name).toContain('UNC_VCB');
     expect(String(parsedVcb.worksheets[0].getRow(5).getCell(3).value)).toBe('PHẠM KHÁNH LINH');
   });
+
+  it('refuses Bank UNC export if any employee is missing a real bankAccountNumber (zero fabricated accounts)', async () => {
+    const reporter = new VietnamExcelReportsService();
+    const meta = {
+      legalEntityName: 'QTS Tech',
+      legalEntityTaxCode: '0316889901',
+      periodMonth: 12,
+      periodYear: 2026,
+    };
+    await expect(
+      reporter.buildBankUncWorkbook('VCB', meta, [
+        {
+          employeeCode: 'QTS-099',
+          employeeName: 'Nhân sự thiếu STK',
+          nationalId: '079290000099',
+          jobTitle: 'Engineer',
+          departmentName: 'ENG',
+          bankName: 'VCB',
+          bankAccountNumber: '',
+          bankBranch: 'CN TP.HCM',
+          baseSalaryVnd: 20_000_000,
+          insuranceSalaryVnd: 20_000_000,
+          grossIncomeVnd: 20_000_000,
+          nonTaxableAllowanceVnd: 0,
+          employeeBhxhVnd: 1_600_000,
+          employeeBhytVnd: 300_000,
+          employeeBhtnVnd: 200_000,
+          employerInsuranceVnd: 4_700_000,
+          taxableIncomeVnd: 6_900_000,
+          dependentsCount: 0,
+          pitVnd: 440_000,
+          netPayVnd: 17_460_000,
+        },
+      ]),
+    ).rejects.toThrow(/chưa cập nhật Số tài khoản ngân hàng/i);
+  });
+
+  it('rejects Excel employee rows missing real CCCD or Vietnam phone number instead of faking values', async () => {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Employees');
+    ws.addRow(['Mã NV', 'Họ', 'Tên', 'Email', 'Chức danh', 'Lương cơ bản', 'Loại HĐ', 'CCCD', 'SĐT']);
+    ws.addRow(['QTS-201', 'Nguyễn', 'Hợp Lệ', 'valid@qtstech.vn', 'Engineer', 25_000_000, 'PROBATION', '079291234567', '0909123456']);
+    ws.addRow(['QTS-202', 'Trần', 'Thiếu CCCD', 'nocccd@qtstech.vn', 'Engineer', 25_000_000, 'PROBATION', '', '0909123457']);
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+
+    const importer = new AttendanceExcelImporterService();
+    const res = await importer.parseEmployeesWorkbook(buf);
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0].employeeCode).toBe('QTS-201');
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0].message).toContain('CCCD');
+  });
 });

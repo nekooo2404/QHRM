@@ -8,9 +8,11 @@ import { EmailQueueService } from './infrastructure/email/email-queue.service';
 import { ActorResolverService } from './contexts/iam/infrastructure/actor-resolver.service';
 import { OidcJwtAuthGuard } from './contexts/iam/infrastructure/oidc-jwt-auth.guard';
 import { SsoOutboxWorkerService } from './contexts/iam/infrastructure/sso-outbox-worker.service';
+import { SsoEntitlementSyncService } from './contexts/iam/infrastructure/sso-entitlement-sync.service';
 import { SSO_INTEGRATION_PORT } from './contexts/iam/application/sso-integration.port';
 import { LiveSsoAdapter, LocalDevSsoAdapter } from './contexts/iam/infrastructure/sso-adapters';
 import { IamController } from './contexts/iam/presentation/iam.controller';
+import { HealthzController } from './contexts/iam/presentation/healthz.controller';
 import { DocumentPageRendererService } from './contexts/core-hr/infrastructure/document-page-renderer.service';
 import { CoreHrUseCases } from './contexts/core-hr/application/core-hr.use-cases';
 import { CoreHrController } from './contexts/core-hr/presentation/core-hr.controller';
@@ -32,6 +34,7 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
     ]),
   ],
   controllers: [
+    HealthzController,
     IamController,
     CoreHrController,
     AttendanceLeaveController,
@@ -44,6 +47,7 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
     EmailQueueService,
     ActorResolverService,
     SsoOutboxWorkerService,
+    SsoEntitlementSyncService,
     DocumentPageRendererService,
     AttendanceExcelImporterService,
     VietnamExcelReportsService,

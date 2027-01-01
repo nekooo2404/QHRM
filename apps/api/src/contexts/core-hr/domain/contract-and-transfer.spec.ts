@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   evaluateContractExpiry,
   recommendNextContractType,
+  validateContractRenewal,
   validateEntityTransfer,
 } from './contract-and-transfer';
 
@@ -70,5 +71,66 @@ describe('Core HR — Vietnam Contract Expiry & Entity Transfer', () => {
         toLegalEntityId: 'le-2',
       }).valid,
     ).toBe(false);
+  });
+
+  it('enforces Vietnam Labor Code Art. 20 on contract renewals (max 2 consecutive fixed-term contracts)', () => {
+    // 1st renewal: PROBATION -> FIXED_TERM_12M (count becomes 1)
+    expect(
+      validateContractRenewal({
+        employeeStatus: 'ACTIVE',
+        currentContractType: 'PROBATION',
+        currentPriorFixedTermCount: 0,
+        nextContractType: 'FIXED_TERM_12M',
+        startDate: '2026-03-01',
+        endDate: '2027-02-28',
+      }),
+    ).toEqual({
+      valid: true,
+      nextPriorFixedTermCount: 1,
+      normalizedEndDate: '2027-02-28',
+    });
+
+    // 2nd renewal: FIXED_TERM_12M (1st fixed) -> FIXED_TERM_36M (count becomes 2)
+    expect(
+      validateContractRenewal({
+        employeeStatus: 'ACTIVE',
+        currentContractType: 'FIXED_TERM_12M',
+        currentPriorFixedTermCount: 1,
+        nextContractType: 'FIXED_TERM_36M',
+        startDate: '2027-03-01',
+        endDate: '2030-02-28',
+      }),
+    ).toEqual({
+      valid: true,
+      nextPriorFixedTermCount: 2,
+      normalizedEndDate: '2030-02-28',
+    });
+
+    // 3rd fixed-term attempt: MUST be rejected under VN Labor Code Art. 20
+    const blocked = validateContractRenewal({
+      employeeStatus: 'ACTIVE',
+      currentContractType: 'FIXED_TERM_36M',
+      currentPriorFixedTermCount: 2,
+      nextContractType: 'FIXED_TERM_12M',
+      startDate: '2030-03-01',
+      endDate: '2031-02-28',
+    });
+    expect(blocked.valid).toBe(false);
+
+    // Transitioning to INDEFINITE succeeds and clears endDate
+    expect(
+      validateContractRenewal({
+        employeeStatus: 'ACTIVE',
+        currentContractType: 'FIXED_TERM_36M',
+        currentPriorFixedTermCount: 2,
+        nextContractType: 'INDEFINITE',
+        startDate: '2030-03-01',
+        endDate: '2035-01-01',
+      }),
+    ).toEqual({
+      valid: true,
+      nextPriorFixedTermCount: 2,
+      normalizedEndDate: null,
+    });
   });
 });

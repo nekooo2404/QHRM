@@ -1,19 +1,27 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
   Res,
 } from '@nestjs/common';
 import {
+  createDepartmentSchema,
   createEmployeeSchema,
+  createLegalEntitySchema,
   importExcelSchema,
   offboardEmployeeSchema,
+  renewContractSchema,
   transferEmployeeSchema,
+  updateDepartmentSchema,
+  updateEmployeeSchema,
+  updateLegalEntitySchema,
   uploadDocumentSchema,
   type RequestContextActor,
 } from '@qhrm/shared';
@@ -107,6 +115,103 @@ export class CoreHrController {
   ) {
     const body = validateWithZod(offboardEmployeeSchema, rawBody);
     return this.useCases.offboardEmployee(actor, id, body, headers);
+  }
+
+  @Patch('employees/:id')
+  updateEmployee(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(updateEmployeeSchema, rawBody);
+    return this.useCases.updateEmployee(actor, id, body, headers);
+  }
+
+  @Post('employees/:id/contracts/renew')
+  renewContract(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(renewContractSchema, rawBody);
+    return this.useCases.renewContract(actor, id, body, headers);
+  }
+
+  // ---- Legal Entities CRUD ----
+  @Get('legal-entities')
+  listLegalEntities(@CurrentActor() actor: RequestContextActor) {
+    return this.useCases.listLegalEntities(actor);
+  }
+
+  @Post('legal-entities')
+  createLegalEntity(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createLegalEntitySchema, rawBody);
+    return this.useCases.createLegalEntity(actor, body, headers);
+  }
+
+  @Patch('legal-entities/:id')
+  updateLegalEntity(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(updateLegalEntitySchema, rawBody);
+    return this.useCases.updateLegalEntity(actor, id, body, headers);
+  }
+
+  @Delete('legal-entities/:id')
+  deleteLegalEntity(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+  ) {
+    return this.useCases.deleteLegalEntity(actor, id, headers);
+  }
+
+  // ---- Departments CRUD ----
+  @Get('departments')
+  listDepartments(
+    @CurrentActor() actor: RequestContextActor,
+    @Query('legalEntityId') legalEntityId?: string,
+  ) {
+    return this.useCases.listDepartments(actor, legalEntityId);
+  }
+
+  @Post('departments')
+  createDepartment(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createDepartmentSchema, rawBody);
+    return this.useCases.createDepartment(actor, body, headers);
+  }
+
+  @Patch('departments/:id')
+  updateDepartment(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(updateDepartmentSchema, rawBody);
+    return this.useCases.updateDepartment(actor, id, body, headers);
+  }
+
+  @Delete('departments/:id')
+  deleteDepartment(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+  ) {
+    return this.useCases.deleteDepartment(actor, id, headers);
   }
 
   @Get('documents')

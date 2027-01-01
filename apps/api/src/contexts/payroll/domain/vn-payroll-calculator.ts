@@ -1,4 +1,4 @@
-import type { PayrollRunStatus } from '@qhrm/shared';
+import type { PayrollRunStatus, VietnamWageRegion } from '@qhrm/shared';
 
 export interface TaxBracket {
   upToVnd: number | null; // null = infinity (top bracket)
@@ -8,7 +8,11 @@ export interface TaxBracket {
 export interface StatutoryPolicyConfig {
   effectiveFrom: string;
   baseSalaryCapVnd: number; // 20 x VN base salary (20 * 2,340,000 = 46,800,000)
-  regionalMinWageVnd: number; // e.g., Region I = 4,960,000 (BHTN cap = 20x)
+  regionalMinWageVnd: number; // Default / Zone I min wage (BHTN cap = 20x)
+  regionalMinWageZone1Vnd?: number; // Vùng I (4,960,000 - NĐ 74/2024)
+  regionalMinWageZone2Vnd?: number; // Vùng II (4,410,000)
+  regionalMinWageZone3Vnd?: number; // Vùng III (3,860,000)
+  regionalMinWageZone4Vnd?: number; // Vùng IV (3,450,000)
   personalDeductionVnd: number;
   dependentDeductionVnd: number;
   employeeBhxhRate: number;
@@ -25,6 +29,10 @@ export const DEFAULT_VN_2025_POLICY: StatutoryPolicyConfig = {
   effectiveFrom: '2024-07-01',
   baseSalaryCapVnd: 46_800_000,
   regionalMinWageVnd: 4_960_000,
+  regionalMinWageZone1Vnd: 4_960_000,
+  regionalMinWageZone2Vnd: 4_410_000,
+  regionalMinWageZone3Vnd: 3_860_000,
+  regionalMinWageZone4Vnd: 3_450_000,
   personalDeductionVnd: 11_000_000,
   dependentDeductionVnd: 4_400_000,
   employeeBhxhRate: 0.08,
@@ -45,11 +53,45 @@ export const DEFAULT_VN_2025_POLICY: StatutoryPolicyConfig = {
   ],
 };
 
+/**
+ * Resolves the exact Vietnam Regional Minimum Wage (Vùng I–IV per Nghị định 74/2024/NĐ-CP)
+ * for a Legal Entity so the 20x BHTN cap reflects the entity's actual operating region.
+ */
+export function resolveRegionalMinWageVnd(
+  policy: StatutoryPolicyConfig,
+  regionCode: VietnamWageRegion | string = 'I',
+): number {
+  switch (regionCode) {
+    case 'II':
+      return policy.regionalMinWageZone2Vnd ?? 4_410_000;
+    case 'III':
+      return policy.regionalMinWageZone3Vnd ?? 3_860_000;
+    case 'IV':
+      return policy.regionalMinWageZone4Vnd ?? 3_450_000;
+    case 'I':
+    default:
+      return policy.regionalMinWageZone1Vnd ?? policy.regionalMinWageVnd;
+  }
+}
+
+export function withRegionMinWage(
+  policy: StatutoryPolicyConfig,
+  regionCode: VietnamWageRegion | string = 'I',
+): StatutoryPolicyConfig {
+  return {
+    ...policy,
+    regionalMinWageVnd: resolveRegionalMinWageVnd(policy, regionCode),
+  };
+}
+
 export interface PayslipCalculationInput {
   baseSalaryVnd: number;
   insuranceSalaryVnd: number;
   taxableAllowanceVnd: number;
   nonTaxableAllowanceVnd: number;
+  taxableAdjustmentVnd?: number; // Bonuses, commissions, retro pay (PIT taxable, BHXH exempt)
+  nonTaxableAdjustmentVnd?: number; // Statutory tax-exempt welfare / adjustments
+  deductionAdjustmentVnd?: number; // Post-tax deductions (salary advance recovery, etc.)
   standardWorkDays: number;
   workedDays: number;
   paidLeaveDays: number;
@@ -64,6 +106,9 @@ export interface PayslipCalculationResult {
   proratedSalaryVnd: number;
   overtimePayVnd: number;
   taxExemptOvertimePremiumVnd: number;
+  taxableAdjustmentVnd: number;
+  nonTaxableAdjustmentVnd: number;
+  deductionAdjustmentVnd: number;
   grossIncomeVnd: number;
   employeeBhxhVnd: number;
   employeeBhytVnd: number;
@@ -154,11 +199,17 @@ export function calculateGrossToNetPayslip(
   const otBasePortion = (input.otWeekdayHours + input.otWeekendHours + input.otHolidayHours) * hourlyRate;
   const taxExemptOvertimePremiumVnd = Math.max(0, Math.round(overtimePayVnd - otBasePortion));
 
+  const taxableAdjustmentVnd = Math.max(0, Math.round(input.taxableAdjustmentVnd ?? 0));
+  const nonTaxableAdjustmentVnd = Math.max(0, Math.round(input.nonTaxableAdjustmentVnd ?? 0));
+  const deductionAdjustmentVnd = Math.max(0, Math.round(input.deductionAdjustmentVnd ?? 0));
+
   const grossIncomeVnd =
     proratedSalaryVnd +
     overtimePayVnd +
     input.taxableAllowanceVnd +
-    input.nonTaxableAllowanceVnd;
+    input.nonTaxableAllowanceVnd +
+    taxableAdjustmentVnd +
+    nonTaxableAdjustmentVnd;
 
   // Statutory insurance bases with VN caps
   const bhxhBhytBase = Math.min(input.insuranceSalaryVnd, policy.baseSalaryCapVnd);
@@ -181,15 +232,21 @@ export function calculateGrossToNetPayslip(
     input.dependentsCount * policy.dependentDeductionVnd;
 
   const assessableIncome =
-    grossIncomeVnd - input.nonTaxableAllowanceVnd - taxExemptOvertimePremiumVnd;
+    grossIncomeVnd -
+    input.nonTaxableAllowanceVnd -
+    nonTaxableAdjustmentVnd -
+    taxExemptOvertimePremiumVnd;
   const taxableIncomeVnd = Math.max(0, assessableIncome - deductions);
   const pitVnd = calculateProgressiveVietnamPit(taxableIncomeVnd, policy.taxBrackets);
-  const netPayVnd = grossIncomeVnd - totalEmployeeInsurance - pitVnd;
+  const netPayVnd = grossIncomeVnd - totalEmployeeInsurance - pitVnd - deductionAdjustmentVnd;
 
   return {
     proratedSalaryVnd,
     overtimePayVnd,
     taxExemptOvertimePremiumVnd,
+    taxableAdjustmentVnd,
+    nonTaxableAdjustmentVnd,
+    deductionAdjustmentVnd,
     grossIncomeVnd,
     employeeBhxhVnd,
     employeeBhytVnd,
@@ -221,8 +278,16 @@ export function calculateNetToGrossPayslip(
   const proratedTargetNet = Math.round(
     (input.baseSalaryVnd * effectivePaidDays) / Math.max(1, input.standardWorkDays),
   );
+  const taxableAdj = Math.max(0, Math.round(input.taxableAdjustmentVnd ?? 0));
+  const nonTaxableAdj = Math.max(0, Math.round(input.nonTaxableAdjustmentVnd ?? 0));
+  const deductionAdj = Math.max(0, Math.round(input.deductionAdjustmentVnd ?? 0));
   const targetNetPayVnd =
-    proratedTargetNet + input.taxableAllowanceVnd + input.nonTaxableAllowanceVnd;
+    proratedTargetNet +
+    input.taxableAllowanceVnd +
+    input.nonTaxableAllowanceVnd +
+    taxableAdj +
+    nonTaxableAdj -
+    deductionAdj;
 
   // Compute initial TT111 analytical estimate for pre-insurance Gross
   const familyDeductions =

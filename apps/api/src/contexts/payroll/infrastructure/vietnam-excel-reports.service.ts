@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import type { BankUncTemplate } from '@qhrm/shared';
 
@@ -45,6 +45,17 @@ export class VietnamExcelReportsService {
     meta: PayrollExportMeta,
     rows: PayslipExportRow[],
   ): Promise<Buffer> {
+    // STRICT PRODUCTION SAFETY: Never fabricate fake bank account numbers!
+    const missingBankAccounts = rows
+      .filter((r) => !r.bankAccountNumber || r.bankAccountNumber.trim().length < 6)
+      .map((r) => `${r.employeeCode} (${r.employeeName})`);
+
+    if (missingBankAccounts.length > 0) {
+      throw new BadRequestException(
+        `Không thể xuất file UNC ${bank}: ${missingBankAccounts.length} nhân sự chưa cập nhật Số tài khoản ngân hàng hợp lệ: ${missingBankAccounts.join(', ')}.`,
+      );
+    }
+
     const wb = new ExcelJS.Workbook();
     wb.creator = 'QHrm Enterprise Payroll';
     wb.created = new Date();
@@ -90,7 +101,7 @@ export class VietnamExcelReportsService {
     let totalNet = 0;
     rows.forEach((r, idx) => {
       totalNet += r.netPayVnd;
-      const acct = r.bankAccountNumber || `007100${String(idx + 1).padStart(7, '0')}`;
+      const acct = r.bankAccountNumber.trim();
       const memo = `THANH TOAN LUONG T${mm}/${meta.periodYear} ${r.employeeCode}`;
       if (bank === 'VCB') {
         ws.addRow([idx + 1, acct, r.employeeName.toUpperCase(), r.netPayVnd, r.bankName || 'VCB', r.bankBranch, memo]);

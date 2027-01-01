@@ -6,6 +6,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { requireEnvInProduction } from '../../shared/env-guard';
 
 /**
  * S3-Compatible Object Storage Adapter (RustFS / MinIO / AWS S3).
@@ -30,13 +31,16 @@ export class ObjectStorageService {
   ) {
     this.bucket = config?.bucket ?? process.env.S3_BUCKET ?? 'qhrm-vault';
     this.client = new S3Client({
-      endpoint: config?.endpoint ?? process.env.S3_ENDPOINT ?? 'http://127.0.0.1:9009',
+      endpoint:
+        config?.endpoint ?? requireEnvInProduction('S3_ENDPOINT', 'http://127.0.0.1:9009'),
       region: config?.region ?? process.env.S3_REGION ?? 'us-east-1',
       forcePathStyle: true,
       credentials: {
-        accessKeyId: config?.accessKeyId ?? process.env.S3_ACCESS_KEY ?? 'qhrm_s3_access',
+        accessKeyId:
+          config?.accessKeyId ?? requireEnvInProduction('S3_ACCESS_KEY', 'qhrm_s3_access'),
         secretAccessKey:
-          config?.secretAccessKey ?? process.env.S3_SECRET_KEY ?? 'qhrm_s3_secret_change_me',
+          config?.secretAccessKey ??
+          requireEnvInProduction('S3_SECRET_KEY', 'qhrm_s3_secret_change_me'),
       },
       requestHandler: {
         requestTimeout: 10_000,

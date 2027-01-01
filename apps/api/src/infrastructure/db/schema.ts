@@ -176,6 +176,7 @@ export const attendanceConfirmations = pgTable('attendance_confirmations', {
   employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
   period: varchar('period', { length: 16 }).notNull(),
   workedDays: numeric('worked_days', { precision: 5, scale: 2 }).notNull().default('22.00'),
+  paidLeaveDays: numeric('paid_leave_days', { precision: 5, scale: 2 }).notNull().default('0.00'),
   lateMinutes: integer('late_minutes').notNull().default(0),
   otHours: numeric('ot_hours', { precision: 5, scale: 2 }).notNull().default('0.00'),
   approvedEarlyLateCount: integer('approved_early_late_count').notNull().default(0),
@@ -183,6 +184,21 @@ export const attendanceConfirmations = pgTable('attendance_confirmations', {
   emailSentAt: timestamp('email_sent_at', { withTimezone: true }),
   confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
   claimReason: text('claim_reason'),
+});
+
+export const attendancePeriods = pgTable('attendance_periods', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'cascade' }),
+  period: varchar('period', { length: 16 }).notNull(),
+  status: varchar('status', { length: 24 }).notNull().default('OPEN'),
+  standardWorkDays: integer('standard_work_days').notNull().default(22),
+  aggregatedAt: timestamp('aggregated_at', { withTimezone: true }),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  closedBy: varchar('closed_by', { length: 180 }),
+  reopenedReason: text('reopened_reason'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const leaveBalances = pgTable('leave_balances', {
@@ -224,6 +240,10 @@ export const statutoryPolicies = pgTable('statutory_policies', {
   effectiveFrom: date('effective_from').notNull(),
   baseSalaryCapVnd: bigint('base_salary_cap_vnd', { mode: 'number' }).notNull(),
   regionalMinWageVnd: bigint('regional_min_wage_vnd', { mode: 'number' }).notNull(),
+  regionalMinWageZone1Vnd: bigint('regional_min_wage_zone_1_vnd', { mode: 'number' }).notNull().default(4_960_000),
+  regionalMinWageZone2Vnd: bigint('regional_min_wage_zone_2_vnd', { mode: 'number' }).notNull().default(4_410_000),
+  regionalMinWageZone3Vnd: bigint('regional_min_wage_zone_3_vnd', { mode: 'number' }).notNull().default(3_860_000),
+  regionalMinWageZone4Vnd: bigint('regional_min_wage_zone_4_vnd', { mode: 'number' }).notNull().default(3_450_000),
   personalDeductionVnd: bigint('personal_deduction_vnd', { mode: 'number' }).notNull(),
   dependentDeductionVnd: bigint('dependent_deduction_vnd', { mode: 'number' }).notNull(),
   employeeBhxhRate: numeric('employee_bhxh_rate', { precision: 5, scale: 4 }).notNull(),
@@ -234,6 +254,7 @@ export const statutoryPolicies = pgTable('statutory_policies', {
   employerBhtnRate: numeric('employer_bhtn_rate', { precision: 5, scale: 4 }).notNull(),
   employerKpcdRate: numeric('employer_kpcd_rate', { precision: 5, scale: 4 }).notNull(),
   taxBracketsJson: jsonb('tax_brackets_json').notNull(),
+  notes: text('notes'),
 });
 
 export const payslipPasswordPolicies = pgTable('payslip_password_policies', {
@@ -279,6 +300,9 @@ export const payslips = pgTable('payslips', {
   overtimePayVnd: bigint('overtime_pay_vnd', { mode: 'number' }).notNull().default(0),
   taxableAllowanceVnd: bigint('taxable_allowance_vnd', { mode: 'number' }).notNull().default(0),
   nonTaxableAllowanceVnd: bigint('non_taxable_allowance_vnd', { mode: 'number' }).notNull().default(0),
+  taxableAdjustmentVnd: bigint('taxable_adjustment_vnd', { mode: 'number' }).notNull().default(0),
+  nonTaxableAdjustmentVnd: bigint('non_taxable_adjustment_vnd', { mode: 'number' }).notNull().default(0),
+  deductionAdjustmentVnd: bigint('deduction_adjustment_vnd', { mode: 'number' }).notNull().default(0),
   grossIncomeVnd: bigint('gross_income_vnd', { mode: 'number' }).notNull(),
   employeeBhxhVnd: bigint('employee_bhxh_vnd', { mode: 'number' }).notNull(),
   employeeBhytVnd: bigint('employee_bhyt_vnd', { mode: 'number' }).notNull(),
@@ -288,6 +312,25 @@ export const payslips = pgTable('payslips', {
   pitVnd: bigint('pit_vnd', { mode: 'number' }).notNull(),
   netPayVnd: bigint('net_pay_vnd', { mode: 'number' }).notNull(),
   snapshotJson: jsonb('snapshot_json').notNull(),
+});
+
+export const payrollAdjustments = pgTable('payroll_adjustments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  periodYear: integer('period_year').notNull(),
+  periodMonth: integer('period_month').notNull(),
+  adjustmentType: varchar('adjustment_type', { length: 32 }).notNull(),
+  direction: varchar('direction', { length: 16 }).notNull(),
+  taxTreatment: varchar('tax_treatment', { length: 16 }).notNull().default('TAXABLE'),
+  amountVnd: bigint('amount_vnd', { mode: 'number' }).notNull(),
+  reason: text('reason').notNull(),
+  status: varchar('status', { length: 24 }).notNull().default('PENDING'),
+  appliedPayrollRunId: uuid('applied_payroll_run_id').references(() => payrollRuns.id, { onDelete: 'set null' }),
+  createdBy: varchar('created_by', { length: 180 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const ssoOutboxEvents = pgTable('sso_outbox_events', {

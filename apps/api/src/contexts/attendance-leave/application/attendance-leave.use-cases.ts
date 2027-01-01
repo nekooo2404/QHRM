@@ -5,18 +5,26 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { and, desc, eq } from 'drizzle-orm';
-import type { ApprovalRequestType, LeaveCategory, RequestContextActor } from '@qhrm/shared';
+import type {
+  ApprovalRequestType,
+  AttendancePeriodStatus,
+  LeaveCategory,
+  RequestContextActor,
+} from '@qhrm/shared';
 import { DatabaseService } from '../../../infrastructure/db/database.service';
 import { EmailQueueService } from '../../../infrastructure/email/email-queue.service';
 import {
   approvalRequests,
   attendanceConfirmations,
+  attendancePeriods,
   attendanceRecords,
   emailDispatchLogs,
   employees,
   leaveBalances,
   legalEntities,
+  workShifts,
 } from '../../../infrastructure/db/schema';
+import type { QhrmDb } from '../../../infrastructure/db/database.service';
 import { ActorResolverService } from '../../iam/infrastructure/actor-resolver.service';
 import { authorizeAction, getRoleScope } from '../../iam/domain/rbac-policy';
 import { evaluateEntitlementCeiling } from '../../iam/domain/entitlement-guard';
@@ -26,20 +34,16 @@ import {
   resolveApprovalChain,
 } from '../domain/attendance-and-leave';
 import {
+  aggregateMonthlyEmployeeAttendance,
+  validateAttendancePeriodTransition,
+} from '../domain/attendance-period-aggregator';
+import {
   classifyWorkDateType,
   evaluateNightOrRotatingShift,
   getVietnamPublicHolidays,
+  type NightOrRotatingShiftConfig,
 } from '../domain/vn-holidays-and-shifts';
 import { AttendanceExcelImporterService } from '../infrastructure/attendance-excel-importer.service';
-
-const STANDARD_SHIFT = {
-  code: 'HC_0800',
-  startTime: '08:00',
-  endTime: '17:00',
-  breakMinutes: 60,
-  graceMinutes: 15,
-  standardHours: 8,
-};
 
 @Injectable()
 export class AttendanceLeaveUseCases {
@@ -49,6 +53,34 @@ export class AttendanceLeaveUseCases {
     @Inject(EmailQueueService) private readonly emailQueue: EmailQueueService,
     @Inject(AttendanceExcelImporterService) private readonly excelImporter: AttendanceExcelImporterService,
   ) {}
+
+  private async resolveEntityShift(
+    db: QhrmDb,
+    legalEntityId: string,
+  ): Promise<NightOrRotatingShiftConfig & { id: string | null }> {
+    const [row] = await db
+      .select()
+      .from(workShifts)
+      .where(eq(workShifts.legalEntityId, legalEntityId))
+      .limit(1);
+
+    if (!row) {
+      throw new BadRequestException(
+        'Pháp nhân chưa cấu hình Ca làm việc (work_shifts). Vui lòng thiết lập ca làm việc trước khi chấm công.',
+      );
+    }
+
+    return {
+      id: row.id,
+      code: row.code,
+      startTime: row.startTime,
+      endTime: row.endTime,
+      breakMinutes: row.breakMinutes,
+      graceMinutes: row.graceMinutes,
+      standardHours: Number(row.standardHours),
+      isNightShift: row.isNightShift,
+    };
+  }
 
   private resolvePeriod(period?: string): string {
     return period && /^\d{4}-\d{2}$/.test(period) ? period : new Date().toISOString().slice(0, 7);
@@ -472,6 +504,10 @@ export class AttendanceLeaveUseCases {
         body.time ??
         new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
 
+      const targetEntityId = actor.legalEntityId ?? actor.allowedLegalEntityIds[0];
+      await this.assertPeriodNotClosed(db, targetEntityId, workDate.slice(0, 7));
+      const activeShift = await this.resolveEntityShift(db, targetEntityId);
+
       const [existing] = await db
         .select()
         .from(attendanceRecords)
@@ -485,7 +521,7 @@ export class AttendanceLeaveUseCases {
 
       if (!existing) {
         const evalResult = evaluateDailyAttendance({
-          shift: STANDARD_SHIFT,
+          shift: activeShift,
           checkInTime: timeStr,
           checkOutTime: null,
         });
@@ -493,9 +529,10 @@ export class AttendanceLeaveUseCases {
           .insert(attendanceRecords)
           .values({
             enterpriseId: actor.enterpriseId,
-            legalEntityId: actor.legalEntityId ?? actor.allowedLegalEntityIds[0],
+            legalEntityId: targetEntityId,
             employeeId: actor.employeeId!,
             workDate,
+            shiftId: activeShift.id,
             checkInTime: timeStr,
             checkOutTime: null,
             checkInAt: new Date(),
@@ -512,19 +549,19 @@ export class AttendanceLeaveUseCases {
           'attendance:check_in',
           'attendance_records',
           created.id,
-          { workDate, timeStr },
+          { workDate, timeStr, shiftCode: activeShift.code },
           headers,
         );
         return created;
       }
 
       const evalResult = evaluateNightOrRotatingShift({
-        shift: STANDARD_SHIFT,
+        shift: activeShift,
         checkInTime: existing.checkInTime ?? timeStr,
         checkOutTime: body.mode === 'OUT' || existing.checkInTime ? timeStr : null,
       });
       const dateType = classifyWorkDateType(workDate);
-      const otExtra = Math.max(0, evalResult.workedHours - STANDARD_SHIFT.standardHours);
+      const otExtra = Math.max(0, evalResult.workedHours - activeShift.standardHours);
 
       const [updated] = await db
         .update(attendanceRecords)
@@ -852,14 +889,32 @@ export class AttendanceLeaveUseCases {
           errors.push({ rowNumber: row.rowNumber, message: `Không có quyền nhập công cho Pháp nhân của ${row.employeeCode}.` });
           continue;
         }
+        const [closedPeriod] = await db
+          .select({ status: attendancePeriods.status })
+          .from(attendancePeriods)
+          .where(
+            and(
+              eq(attendancePeriods.legalEntityId, emp.legalEntityId),
+              eq(attendancePeriods.period, row.workDate.slice(0, 7)),
+            ),
+          )
+          .limit(1);
+        if (closedPeriod?.status === 'CLOSED') {
+          errors.push({
+            rowNumber: row.rowNumber,
+            message: `Kỳ chấm công ${row.workDate.slice(0, 7)} đã chốt (CLOSED), không thể ghi đè dữ liệu.`,
+          });
+          continue;
+        }
 
+        const shift = await this.resolveEntityShift(db, emp.legalEntityId);
         const evalRes = evaluateNightOrRotatingShift({
-          shift: STANDARD_SHIFT,
+          shift,
           checkInTime: row.checkInTime,
           checkOutTime: row.checkOutTime,
         });
         const dateType = classifyWorkDateType(row.workDate);
-        const otWeekday = dateType === 'WEEKDAY' ? Math.max(0, evalRes.workedHours - 8) : 0;
+        const otWeekday = dateType === 'WEEKDAY' ? Math.max(0, evalRes.workedHours - shift.standardHours) : 0;
         const otWeekend = dateType === 'WEEKEND' ? evalRes.workedHours : 0;
         const otHoliday = dateType === 'HOLIDAY' ? evalRes.workedHours : 0;
 
@@ -914,6 +969,561 @@ export class AttendanceLeaveUseCases {
       );
 
       return { vendor: parsed.vendor, importedCount, errorCount: errors.length, errors };
+    });
+  }
+
+  // ============================================================================
+  // Phase B: Work Shifts CRUD & Monthly Attendance Period Aggregation / Close
+  // ============================================================================
+
+  private async assertPeriodNotClosed(db: QhrmDb, legalEntityId: string, period: string): Promise<void> {
+    const [existing] = await db
+      .select({ status: attendancePeriods.status })
+      .from(attendancePeriods)
+      .where(and(eq(attendancePeriods.legalEntityId, legalEntityId), eq(attendancePeriods.period, period)))
+      .limit(1);
+    if (existing?.status === 'CLOSED') {
+      throw new BadRequestException(
+        `Kỳ chấm công ${period} của Pháp nhân này đã chốt (CLOSED). Vui lòng Mở lại kỳ công (Reopen) có ghi lý do nếu cần điều chỉnh.`,
+      );
+    }
+  }
+
+  async listShifts(actor: RequestContextActor, legalEntityId?: string) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [allShifts, allEntities] = await Promise.all([
+        db.select().from(workShifts).orderBy(workShifts.code),
+        db.select().from(legalEntities),
+      ]);
+      const leMap = new Map(allEntities.map((le) => [le.id, le]));
+
+      return allShifts
+        .filter((s) => {
+          if (legalEntityId && legalEntityId !== 'ALL' && s.legalEntityId !== legalEntityId) return false;
+          if (actor.legalEntityId && s.legalEntityId !== actor.legalEntityId) return false;
+          return actor.allowedLegalEntityIds.includes(s.legalEntityId);
+        })
+        .map((s) => ({
+          ...s,
+          standardHours: Number(s.standardHours),
+          nightPremiumRate: Number(s.nightPremiumRate),
+          legalEntityCode: leMap.get(s.legalEntityId)?.code ?? '',
+          legalEntityName: leMap.get(s.legalEntityId)?.name ?? '',
+        }));
+    });
+  }
+
+  async createShift(
+    actor: RequestContextActor,
+    body: {
+      legalEntityId: string;
+      code: string;
+      name: string;
+      startTime: string;
+      endTime: string;
+      breakMinutes: number;
+      graceMinutes: number;
+      standardHours: number;
+      isNightShift: boolean;
+      isRotating: boolean;
+      nightStartTime: string;
+      nightEndTime: string;
+      nightPremiumRate: number;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'attendance:write', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: body.legalEntityId,
+    });
+    if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const code = body.code.trim().toUpperCase();
+      const [dup] = await db
+        .select({ id: workShifts.id })
+        .from(workShifts)
+        .where(and(eq(workShifts.legalEntityId, body.legalEntityId), eq(workShifts.code, code)))
+        .limit(1);
+      if (dup) {
+        throw new BadRequestException(`Mã ca làm việc "${code}" đã tồn tại trong Pháp nhân này.`);
+      }
+
+      const [created] = await db
+        .insert(workShifts)
+        .values({
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: body.legalEntityId,
+          code,
+          name: body.name.trim(),
+          startTime: body.startTime,
+          endTime: body.endTime,
+          breakMinutes: body.breakMinutes,
+          graceMinutes: body.graceMinutes,
+          standardHours: body.standardHours.toFixed(2),
+          isNightShift: body.isNightShift,
+          isRotating: body.isRotating,
+          nightStartTime: body.nightStartTime,
+          nightEndTime: body.nightEndTime,
+          nightPremiumRate: body.nightPremiumRate.toFixed(2),
+        })
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'work_shift:create',
+        'work_shifts',
+        created.id,
+        { code: created.code, legalEntityId: created.legalEntityId },
+        headers,
+      );
+      return {
+        ...created,
+        standardHours: Number(created.standardHours),
+        nightPremiumRate: Number(created.nightPremiumRate),
+      };
+    });
+  }
+
+  async updateShift(
+    actor: RequestContextActor,
+    shiftId: string,
+    body: Partial<{
+      code: string;
+      name: string;
+      startTime: string;
+      endTime: string;
+      breakMinutes: number;
+      graceMinutes: number;
+      standardHours: number;
+      isNightShift: boolean;
+      isRotating: boolean;
+      nightStartTime: string;
+      nightEndTime: string;
+      nightPremiumRate: number;
+    }>,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [existing] = await db.select().from(workShifts).where(eq(workShifts.id, shiftId)).limit(1);
+      if (!existing) throw new BadRequestException('Không tìm thấy ca làm việc.');
+
+      const auth = authorizeAction(actor, 'attendance:write', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: existing.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const [updated] = await db
+        .update(workShifts)
+        .set({
+          code: body.code ? body.code.trim().toUpperCase() : existing.code,
+          name: body.name ? body.name.trim() : existing.name,
+          startTime: body.startTime ?? existing.startTime,
+          endTime: body.endTime ?? existing.endTime,
+          breakMinutes: body.breakMinutes ?? existing.breakMinutes,
+          graceMinutes: body.graceMinutes ?? existing.graceMinutes,
+          standardHours:
+            typeof body.standardHours === 'number'
+              ? body.standardHours.toFixed(2)
+              : existing.standardHours,
+          isNightShift: body.isNightShift ?? existing.isNightShift,
+          isRotating: body.isRotating ?? existing.isRotating,
+          nightStartTime: body.nightStartTime ?? existing.nightStartTime,
+          nightEndTime: body.nightEndTime ?? existing.nightEndTime,
+          nightPremiumRate:
+            typeof body.nightPremiumRate === 'number'
+              ? body.nightPremiumRate.toFixed(2)
+              : existing.nightPremiumRate,
+        })
+        .where(eq(workShifts.id, shiftId))
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'work_shift:update',
+        'work_shifts',
+        updated.id,
+        { code: updated.code },
+        headers,
+      );
+      return {
+        ...updated,
+        standardHours: Number(updated.standardHours),
+        nightPremiumRate: Number(updated.nightPremiumRate),
+      };
+    });
+  }
+
+  async deleteShift(
+    actor: RequestContextActor,
+    shiftId: string,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [existing] = await db.select().from(workShifts).where(eq(workShifts.id, shiftId)).limit(1);
+      if (!existing) throw new BadRequestException('Không tìm thấy ca làm việc.');
+
+      const auth = authorizeAction(actor, 'attendance:write', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: existing.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const entityShifts = await db
+        .select({ id: workShifts.id })
+        .from(workShifts)
+        .where(eq(workShifts.legalEntityId, existing.legalEntityId));
+      if (entityShifts.length <= 1) {
+        throw new BadRequestException(
+          'Mỗi Pháp nhân phải có ít nhất 1 ca làm việc để chấm công. Không thể xóa ca cuối cùng.',
+        );
+      }
+
+      const [usedRecord] = await db
+        .select({ id: attendanceRecords.id })
+        .from(attendanceRecords)
+        .where(eq(attendanceRecords.shiftId, shiftId))
+        .limit(1);
+      if (usedRecord) {
+        throw new BadRequestException('Ca làm việc đã được gắn vào lịch sử chấm công, không thể xóa.');
+      }
+
+      await db.delete(workShifts).where(eq(workShifts.id, shiftId));
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'work_shift:delete',
+        'work_shifts',
+        shiftId,
+        { code: existing.code },
+        headers,
+      );
+      return { deleted: true, id: shiftId };
+    });
+  }
+
+  async listAttendancePeriods(actor: RequestContextActor) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [rows, allEntities] = await Promise.all([
+        db.select().from(attendancePeriods).orderBy(desc(attendancePeriods.period)),
+        db.select().from(legalEntities),
+      ]);
+      const leMap = new Map(allEntities.map((le) => [le.id, le]));
+
+      return rows
+        .filter(
+          (p) =>
+            (!actor.legalEntityId || p.legalEntityId === actor.legalEntityId) &&
+            actor.allowedLegalEntityIds.includes(p.legalEntityId),
+        )
+        .map((p) => ({
+          ...p,
+          aggregatedAt: p.aggregatedAt ? p.aggregatedAt.toISOString() : null,
+          closedAt: p.closedAt ? p.closedAt.toISOString() : null,
+          createdAt: p.createdAt.toISOString(),
+          updatedAt: p.updatedAt.toISOString(),
+          legalEntityCode: leMap.get(p.legalEntityId)?.code ?? '',
+          legalEntityName: leMap.get(p.legalEntityId)?.name ?? '',
+        }));
+    });
+  }
+
+  /**
+   * Real monthly attendance aggregation:
+   * Rolls up every active employee's `attendance_records` and approved `approval_requests`
+   * in the target `YYYY-MM` period into `attendance_confirmations` + `attendance_periods`.
+   */
+  async aggregateAttendancePeriod(
+    actor: RequestContextActor,
+    body: { legalEntityId: string; period: string; standardWorkDays: number },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const auth = authorizeAction(actor, 'attendance:close', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: body.legalEntityId,
+    });
+    if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      await this.assertPeriodNotClosed(db, body.legalEntityId, body.period);
+      const activeShift = await this.resolveEntityShift(db, body.legalEntityId);
+
+      const [entityEmps, allRecords, allApprovals, existingConfs, [existingPeriod]] = await Promise.all([
+        db
+          .select()
+          .from(employees)
+          .where(and(eq(employees.legalEntityId, body.legalEntityId), eq(employees.status, 'ACTIVE'))),
+        db
+          .select()
+          .from(attendanceRecords)
+          .where(eq(attendanceRecords.legalEntityId, body.legalEntityId)),
+        db
+          .select()
+          .from(approvalRequests)
+          .where(eq(approvalRequests.legalEntityId, body.legalEntityId)),
+        db
+          .select()
+          .from(attendanceConfirmations)
+          .where(
+            and(
+              eq(attendanceConfirmations.legalEntityId, body.legalEntityId),
+              eq(attendanceConfirmations.period, body.period),
+            ),
+          ),
+        db
+          .select()
+          .from(attendancePeriods)
+          .where(
+            and(
+              eq(attendancePeriods.legalEntityId, body.legalEntityId),
+              eq(attendancePeriods.period, body.period),
+            ),
+          )
+          .limit(1),
+      ]);
+
+      const confMap = new Map(existingConfs.map((c) => [c.employeeId, c]));
+      const now = new Date();
+      let aggregatedEmployees = 0;
+
+      for (const emp of entityEmps) {
+        const empRecords = allRecords
+          .filter((r) => r.employeeId === emp.id && r.workDate.startsWith(body.period))
+          .map((r) => ({
+            workDate: r.workDate,
+            workedHours: Number(r.workedHours),
+            lateMinutes: r.lateMinutes,
+            otWeekdayHours: Number(r.otWeekdayHours),
+            otWeekendHours: Number(r.otWeekendHours),
+            otHolidayHours: Number(r.otHolidayHours),
+            status: r.status,
+          }));
+
+        const empApprovals = allApprovals
+          .filter((a) => a.employeeId === emp.id && a.startDate.startsWith(body.period))
+          .map((a) => ({
+            requestType: a.requestType,
+            leaveCategory: a.leaveCategory,
+            startDate: a.startDate,
+            daysOrHours: Number(a.daysOrHours),
+            status: a.status,
+          }));
+
+        const agg = aggregateMonthlyEmployeeAttendance({
+          period: body.period,
+          standardShiftHours: activeShift.standardHours,
+          dailyRecords: empRecords,
+          approvals: empApprovals,
+        });
+
+        const existingConf = confMap.get(emp.id);
+        if (existingConf) {
+          await db
+            .update(attendanceConfirmations)
+            .set({
+              workedDays: agg.workedDays.toFixed(2),
+              paidLeaveDays: agg.paidLeaveDays.toFixed(2),
+              lateMinutes: agg.lateMinutes,
+              otHours: agg.otHours.toFixed(2),
+              approvedEarlyLateCount: agg.approvedEarlyLateCount,
+            })
+            .where(eq(attendanceConfirmations.id, existingConf.id));
+        } else {
+          await db.insert(attendanceConfirmations).values({
+            enterpriseId: actor.enterpriseId,
+            legalEntityId: body.legalEntityId,
+            employeeId: emp.id,
+            period: body.period,
+            workedDays: agg.workedDays.toFixed(2),
+            paidLeaveDays: agg.paidLeaveDays.toFixed(2),
+            lateMinutes: agg.lateMinutes,
+            otHours: agg.otHours.toFixed(2),
+            approvedEarlyLateCount: agg.approvedEarlyLateCount,
+            status: 'PENDING_CONFIRMATION',
+          });
+        }
+        aggregatedEmployees += 1;
+      }
+
+      let periodRow;
+      if (existingPeriod) {
+        const [updated] = await db
+          .update(attendancePeriods)
+          .set({
+            standardWorkDays: body.standardWorkDays,
+            aggregatedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(attendancePeriods.id, existingPeriod.id))
+          .returning();
+        periodRow = updated;
+      } else {
+        const [inserted] = await db
+          .insert(attendancePeriods)
+          .values({
+            enterpriseId: actor.enterpriseId,
+            legalEntityId: body.legalEntityId,
+            period: body.period,
+            status: 'OPEN',
+            standardWorkDays: body.standardWorkDays,
+            aggregatedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning();
+        periodRow = inserted;
+      }
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'attendance_period:aggregate',
+        'attendance_periods',
+        periodRow.id,
+        { period: body.period, legalEntityId: body.legalEntityId, aggregatedEmployees },
+        headers,
+      );
+
+      return { period: periodRow, aggregatedEmployees };
+    });
+  }
+
+  async closeAttendancePeriod(
+    actor: RequestContextActor,
+    periodId: string,
+    body: { allowPendingOverride?: boolean },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [periodRow] = await db
+        .select()
+        .from(attendancePeriods)
+        .where(eq(attendancePeriods.id, periodId))
+        .limit(1);
+      if (!periodRow) throw new BadRequestException('Không tìm thấy kỳ chấm công.');
+
+      const auth = authorizeAction(actor, 'attendance:close', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: periodRow.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const [confs, approvals] = await Promise.all([
+        db
+          .select()
+          .from(attendanceConfirmations)
+          .where(
+            and(
+              eq(attendanceConfirmations.legalEntityId, periodRow.legalEntityId),
+              eq(attendanceConfirmations.period, periodRow.period),
+            ),
+          ),
+        db
+          .select()
+          .from(approvalRequests)
+          .where(eq(approvalRequests.legalEntityId, periodRow.legalEntityId)),
+      ]);
+
+      const unresolvedClaimsCount = confs.filter((c) => c.status === 'CLAIMED').length;
+      const pendingApprovalsCount = approvals.filter(
+        (a) =>
+          a.startDate.startsWith(periodRow.period) &&
+          (a.status === 'PENDING_MANAGER' || a.status === 'PENDING_HR'),
+      ).length;
+
+      const decision = validateAttendancePeriodTransition({
+        currentStatus: periodRow.status as AttendancePeriodStatus,
+        targetStatus: 'CLOSED',
+        unresolvedClaimsCount,
+        pendingApprovalsCount,
+        allowPendingOverride: body.allowPendingOverride,
+      });
+      if (!decision.allowed) throw new BadRequestException(decision.reason);
+
+      const now = new Date();
+      const [closed] = await db
+        .update(attendancePeriods)
+        .set({
+          status: 'CLOSED',
+          closedAt: now,
+          closedBy: actor.email,
+          updatedAt: now,
+        })
+        .where(eq(attendancePeriods.id, periodId))
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'attendance_period:close',
+        'attendance_periods',
+        closed.id,
+        {
+          period: closed.period,
+          unresolvedClaimsCount,
+          pendingApprovalsCount,
+          allowPendingOverride: Boolean(body.allowPendingOverride),
+        },
+        headers,
+      );
+
+      return closed;
+    });
+  }
+
+  async reopenAttendancePeriod(
+    actor: RequestContextActor,
+    periodId: string,
+    body: { reason: string },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [periodRow] = await db
+        .select()
+        .from(attendancePeriods)
+        .where(eq(attendancePeriods.id, periodId))
+        .limit(1);
+      if (!periodRow) throw new BadRequestException('Không tìm thấy kỳ chấm công.');
+
+      const auth = authorizeAction(actor, 'attendance:close', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: periodRow.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const decision = validateAttendancePeriodTransition({
+        currentStatus: periodRow.status as AttendancePeriodStatus,
+        targetStatus: 'REOPENED',
+        unresolvedClaimsCount: 0,
+        pendingApprovalsCount: 0,
+      });
+      if (!decision.allowed) throw new BadRequestException(decision.reason);
+
+      const now = new Date();
+      const [reopened] = await db
+        .update(attendancePeriods)
+        .set({
+          status: 'REOPENED',
+          reopenedReason: body.reason.trim(),
+          updatedAt: now,
+        })
+        .where(eq(attendancePeriods.id, periodId))
+        .returning();
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'attendance_period:reopen',
+        'attendance_periods',
+        reopened.id,
+        { period: reopened.period, reason: body.reason.trim() },
+        headers,
+      );
+
+      return reopened;
     });
   }
 }
