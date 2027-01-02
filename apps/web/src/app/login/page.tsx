@@ -57,10 +57,8 @@ function LoginContent() {
         </div>
 
         <div className="relative z-10 my-auto max-w-md">
-          <h1 className="text-4xl font-bold leading-[1.14] tracking-[-0.03em] xl:text-[2.75rem]">
-            Nhân sự rõ ràng.
-            <br />
-            Tiền lương chuẩn xác.
+          <h1 className="text-4xl font-bold leading-[1.18] tracking-[-0.03em] [text-wrap:balance] xl:text-[2.65rem]">
+            Phần mềm quản lý nhân sự thuộc QTS
           </h1>
         </div>
 
