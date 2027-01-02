@@ -39,6 +39,7 @@ import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
 import { EsignContractsTab, LifecycleChecklistsTab } from '@/components/LifecycleWave2Tabs';
+import { IdentityOcrScannerCard, type ScannedImageFile } from '@/components/IdentityOcrScannerCard';
 
 const DOC_CATEGORY_LABELS: Record<HrDocumentCategory, string> = {
   CONTRACT: 'Hợp đồng lao động',
@@ -48,6 +49,7 @@ const DOC_CATEGORY_LABELS: Record<HrDocumentCategory, string> = {
   APPOINTMENT_DECISION: 'Quyết định bổ nhiệm',
   OFFBOARDING_DOSSIER: 'Hồ sơ nghỉ việc',
   ID_CARD: 'CCCD / Giấy tờ tùy thân',
+  DEPENDENT_DOC: 'Giấy tờ người phụ thuộc',
 };
 
 export default function EmployeesPage() {
@@ -73,6 +75,9 @@ export default function EmployeesPage() {
   const [uploadCategory, setUploadCategory] = useState<HrDocumentCategory>('CONTRACT');
   const [uploadBusy, setUploadBusy] = useState(false);
 
+  const [scannedIdFile, setScannedIdFile] = useState<ScannedImageFile | null>(null);
+  const [autoSaveIdToVault, setAutoSaveIdToVault] = useState(true);
+
   const legalEntities = bootstrap?.legalEntities ?? [];
 
   const [form, setForm] = useState({
@@ -89,6 +94,11 @@ export default function EmployeesPage() {
     nonTaxableAllowanceVnd: '0',
     contractType: 'PROBATION',
     nationalId: '',
+    dateOfBirth: '',
+    gender: '' as '' | 'MALE' | 'FEMALE' | 'OTHER',
+    permanentAddress: '',
+    nationalIdIssueDate: '',
+    nationalIdIssuePlace: '',
     phone: '',
     bankName: 'VCB',
     bankAccountNumber: '',
@@ -156,10 +166,15 @@ export default function EmployeesPage() {
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
     try {
-      await apiRequest('/api/v1/core-hr/employees', apiCtx, {
+      const created = await apiRequest<{ id?: string }>('/api/v1/core-hr/employees', apiCtx, {
         method: 'POST',
         body: JSON.stringify({
           ...form,
+          dateOfBirth: form.dateOfBirth || null,
+          gender: form.gender || null,
+          permanentAddress: form.permanentAddress.trim() || null,
+          nationalIdIssueDate: form.nationalIdIssueDate || null,
+          nationalIdIssuePlace: form.nationalIdIssuePlace.trim() || null,
           baseSalaryVnd: Number(form.baseSalaryVnd),
           ...(form.insuranceSalaryVnd ? { insuranceSalaryVnd: Number(form.insuranceSalaryVnd) } : {}),
           taxableAllowanceVnd: Number(form.taxableAllowanceVnd || 0),
@@ -168,7 +183,29 @@ export default function EmployeesPage() {
           departmentId: form.departmentId || departments[0]?.id || '',
         }),
       });
-      toast.success(`Đã thêm nhân viên ${form.lastName} ${form.firstName} thành công.`);
+
+      let vaulted = false;
+      if (scannedIdFile && autoSaveIdToVault && created?.id) {
+        try {
+          await apiRequest('/api/v1/core-hr/documents/upload', apiCtx, {
+            method: 'POST',
+            body: JSON.stringify({
+              employeeId: created.id,
+              category: 'ID_CARD',
+              fileName: scannedIdFile.fileName,
+              mimeType: scannedIdFile.mimeType,
+              contentBase64: scannedIdFile.contentBase64,
+            }),
+          });
+          vaulted = true;
+        } catch (uploadErr) {
+          handleApiError(uploadErr);
+        }
+      }
+
+      toast.success(
+        `Đã thêm nhân viên ${form.lastName} ${form.firstName}${vaulted ? ' và mã hóa lưu CCCD vào Kho hồ sơ Vault' : ''}.`,
+      );
       setForm({
         legalEntityId: '',
         departmentId: '',
@@ -183,13 +220,21 @@ export default function EmployeesPage() {
         nonTaxableAllowanceVnd: '0',
         contractType: 'PROBATION',
         nationalId: '',
+        dateOfBirth: '',
+        gender: '',
+        permanentAddress: '',
+        nationalIdIssueDate: '',
+        nationalIdIssuePlace: '',
         phone: '',
         bankName: 'VCB',
         bankAccountNumber: '',
         bankBranch: '',
       });
+      setScannedIdFile(null);
+      setAutoSaveIdToVault(true);
       setShowAddSheet(false);
       await queryClient.invalidateQueries({ queryKey: ['employees'] });
+      await queryClient.invalidateQueries({ queryKey: ['documents'] });
       await queryClient.invalidateQueries({ queryKey: ['overview'] });
     } catch (err) {
       handleApiError(err);
@@ -237,9 +282,15 @@ export default function EmployeesPage() {
           fileName: file.name,
           mimeType:
             file.type ||
-            (file.name.endsWith('.pdf')
+            (file.name.toLowerCase().endsWith('.pdf')
               ? 'application/pdf'
-              : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
+              : file.name.toLowerCase().endsWith('.png')
+                ? 'image/png'
+                : file.name.toLowerCase().endsWith('.jpg') || file.name.toLowerCase().endsWith('.jpeg')
+                  ? 'image/jpeg'
+                  : file.name.toLowerCase().endsWith('.webp')
+                    ? 'image/webp'
+                    : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
           contentBase64: base64,
         }),
       });
@@ -735,6 +786,45 @@ export default function EmployeesPage() {
         }
       >
         <form id="add-employee-form" onSubmit={handleAdd} className="space-y-6">
+          <IdentityOcrScannerCard
+            documentType="CCCD"
+            apiCtx={apiCtx}
+            onError={handleApiError}
+            onClear={() => setScannedIdFile(null)}
+            onScanned={({ extracted, file }) => {
+              setScannedIdFile(file);
+              setForm((prev) => ({
+                ...prev,
+                lastName: extracted.lastName || prev.lastName,
+                firstName: extracted.firstName || prev.firstName,
+                nationalId: extracted.nationalId || prev.nationalId,
+                dateOfBirth: extracted.dateOfBirth || prev.dateOfBirth,
+                gender: extracted.gender || prev.gender,
+                permanentAddress: extracted.permanentAddress || prev.permanentAddress,
+                nationalIdIssueDate: extracted.issueDate || prev.nationalIdIssueDate,
+                nationalIdIssuePlace: extracted.issuePlace || prev.nationalIdIssuePlace,
+              }));
+            }}
+          />
+
+          {scannedIdFile && (
+            <label
+              className="flex cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs"
+              style={{ borderColor: 'var(--border-hairline)', background: 'var(--surface-canvas)' }}
+            >
+              <input
+                type="checkbox"
+                checked={autoSaveIdToVault}
+                onChange={(e) => setAutoSaveIdToVault(e.target.checked)}
+                className="h-4 w-4 rounded"
+              />
+              <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--status-success)' }} />
+              <span>
+                Tự động mã hóa AES-256-GCM và lưu ảnh <strong>{scannedIdFile.fileName}</strong> vào Kho hồ sơ Vault (CCCD) sau khi tạo nhân viên.
+              </span>
+            </label>
+          )}
+
           <div className="space-y-3">
             <h3 className="text-sm font-semibold">1. Thông tin cá nhân</h3>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -756,6 +846,28 @@ export default function EmployeesPage() {
               <Field label="Số điện thoại *">
                 <input required pattern="0\d{9,10}" placeholder="0901234567" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="field-input validated-input tabular-nums" />
               </Field>
+              <Field label="Ngày sinh">
+                <input type="date" value={form.dateOfBirth} onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })} className="field-input tabular-nums" />
+              </Field>
+              <Field label="Giới tính">
+                <select value={form.gender} onChange={(e) => setForm({ ...form, gender: e.target.value as '' | 'MALE' | 'FEMALE' | 'OTHER' })} className="field-input">
+                  <option value="">— Chọn giới tính —</option>
+                  <option value="MALE">Nam</option>
+                  <option value="FEMALE">Nữ</option>
+                  <option value="OTHER">Khác</option>
+                </select>
+              </Field>
+              <Field label="Ngày cấp CCCD">
+                <input type="date" value={form.nationalIdIssueDate} onChange={(e) => setForm({ ...form, nationalIdIssueDate: e.target.value })} className="field-input tabular-nums" />
+              </Field>
+              <Field label="Nơi cấp CCCD">
+                <input placeholder="Cục Cảnh sát QLHC về TTXH" value={form.nationalIdIssuePlace} onChange={(e) => setForm({ ...form, nationalIdIssuePlace: e.target.value })} className="field-input" />
+              </Field>
+              <div className="sm:col-span-2">
+                <Field label="Địa chỉ thường trú">
+                  <input placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/TP" value={form.permanentAddress} onChange={(e) => setForm({ ...form, permanentAddress: e.target.value })} className="field-input" />
+                </Field>
+              </div>
             </div>
           </div>
 
@@ -830,18 +942,18 @@ export default function EmployeesPage() {
       <SlideOverSheet
         open={showUploadSheet}
         title="Tải hồ sơ lên"
-        description="Hỗ trợ file PDF và Word (.doc, .docx) tối đa 10 MB. Tài liệu được bảo vệ tự động."
+        description="Hỗ trợ PDF, Word (.doc, .docx) và ảnh CCCD/Giấy tờ (.jpg, .png, .webp) tối đa 10 MB. Mã hóa AES-256-GCM tự động."
         onClose={() => setShowUploadSheet(false)}
         width="md"
       >
         <div className="space-y-4">
           <Field label="Chọn nhân viên">
             <select
-              value={uploadEmpId || employees[0]?.id || ''}
+              value={uploadEmpId || allEmployeesForSelectors[0]?.id || ''}
               onChange={(e) => setUploadEmpId(e.target.value)}
               className="field-input"
             >
-              {employees.map((e: any) => (
+              {allEmployeesForSelectors.map((e: any) => (
                 <option key={e.id} value={e.id}>
                   {e.employeeCode} — {e.fullName}
                 </option>
@@ -861,8 +973,8 @@ export default function EmployeesPage() {
           </Field>
           <label className="btn-primary w-full cursor-pointer py-3">
             <Upload className="h-4 w-4" />
-            {uploadBusy ? 'Đang tải lên...' : 'Chọn file PDF hoặc Word từ máy tính'}
-            <input type="file" accept=".pdf,.doc,.docx" className="hidden" onChange={handleDocUpload} disabled={uploadBusy} />
+            {uploadBusy ? 'Đang mã hóa & tải lên...' : 'Chọn file PDF, Word hoặc Ảnh giấy tờ'}
+            <input type="file" accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.webp" className="hidden" onChange={handleDocUpload} disabled={uploadBusy} />
           </label>
         </div>
       </SlideOverSheet>

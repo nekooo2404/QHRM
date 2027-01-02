@@ -116,7 +116,13 @@ export type HrDocumentCategory =
   | 'SALARY_DECISION'
   | 'APPOINTMENT_DECISION'
   | 'OFFBOARDING_DOSSIER'
-  | 'ID_CARD';
+  | 'ID_CARD'
+  | 'DEPENDENT_DOC';
+
+export type EmployeeGender = 'MALE' | 'FEMALE' | 'OTHER';
+export type DependentRelationship = 'CHILD' | 'SPOUSE' | 'PARENT' | 'OTHER';
+export type OcrDocumentType = 'CCCD' | 'DEPENDENT_DOC';
+export type OcrExtractionSource = 'CCCD_QR' | 'CCCD_MRZ' | 'LOCAL_TESSERACT' | 'VISION_AI' | 'MANUAL_FALLBACK';
 
 export type AttendanceConfirmationStatus =
   | 'PENDING_CONFIRMATION'
@@ -238,7 +244,12 @@ export const hrDocumentCategorySchema = z.enum([
   'APPOINTMENT_DECISION',
   'OFFBOARDING_DOSSIER',
   'ID_CARD',
+  'DEPENDENT_DOC',
 ]);
+
+export const employeeGenderSchema = z.enum(['MALE', 'FEMALE', 'OTHER']);
+export const dependentRelationshipSchema = z.enum(['CHILD', 'SPOUSE', 'PARENT', 'OTHER']);
+export const ocrDocumentTypeSchema = z.enum(['CCCD', 'DEPENDENT_DOC']);
 
 export const approvalRequestTypeSchema = z.enum([
   'LEAVE',
@@ -291,6 +302,11 @@ export const createEmployeeSchema = z.object({
     .string()
     .trim()
     .regex(/^\d{9,12}$/, 'CCCD/CMND bắt buộc và phải gồm 9–12 chữ số'),
+  dateOfBirth: z.string().regex(isoDateRegex, 'Ngày sinh phải có định dạng YYYY-MM-DD').nullable().optional(),
+  gender: employeeGenderSchema.nullable().optional(),
+  permanentAddress: z.string().trim().max(500).nullable().optional(),
+  nationalIdIssueDate: z.string().regex(isoDateRegex, 'Ngày cấp CCCD phải có định dạng YYYY-MM-DD').nullable().optional(),
+  nationalIdIssuePlace: z.string().trim().max(200).nullable().optional(),
   phone: z
     .string()
     .trim()
@@ -446,6 +462,11 @@ export const updateEmployeeSchema = z.object({
     .trim()
     .regex(/^\d{9,12}$/, 'CCCD/CMND phải gồm 9–12 chữ số')
     .optional(),
+  dateOfBirth: z.string().regex(isoDateRegex, 'Ngày sinh phải có định dạng YYYY-MM-DD').nullable().optional(),
+  gender: employeeGenderSchema.nullable().optional(),
+  permanentAddress: z.string().trim().max(500).nullable().optional(),
+  nationalIdIssueDate: z.string().regex(isoDateRegex, 'Ngày cấp CCCD phải có định dạng YYYY-MM-DD').nullable().optional(),
+  nationalIdIssuePlace: z.string().trim().max(200).nullable().optional(),
   phone: z
     .string()
     .trim()
@@ -893,4 +914,34 @@ export const decideProbationReviewSchema = z.object({
   autoRenewContract: z.boolean().default(true),
   autoIssueEsignContract: z.boolean().default(true),
   autoSpawnOffboarding: z.boolean().default(true),
+});
+
+// ============================================================================
+// Wave 4 (Focused): Automated Identity / Dependent OCR & Encrypted Vault Schemas
+// ============================================================================
+
+export const scanIdentityDocumentSchema = z.object({
+  documentType: ocrDocumentTypeSchema.default('CCCD'),
+  fileName: z.string().trim().min(3).max(255),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+  contentBase64: z.string().min(16).max(14_000_000),
+  employeeId: z.string().uuid().optional(),
+  saveToVault: z.boolean().optional().default(false),
+});
+
+export const createEmployeeDependentSchema = z.object({
+  fullName: z.string().trim().min(2).max(180),
+  dateOfBirth: z.string().regex(isoDateRegex).nullable().optional(),
+  gender: employeeGenderSchema.nullable().optional(),
+  relationship: dependentRelationshipSchema.default('CHILD'),
+  nationalId: z.string().trim().max(32).nullable().optional(),
+  birthCertificateNo: z.string().trim().max(64).nullable().optional(),
+  taxCode: z.string().trim().max(32).nullable().optional(),
+  deductionStartMonth: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional(),
+  deductionEndMonth: z.string().regex(/^\d{4}-\d{2}$/).nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+  // Optional scanned document image to encrypt & store directly into Vault in the same flow
+  documentFileName: z.string().trim().min(3).max(255).optional(),
+  documentMimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']).optional(),
+  documentContentBase64: z.string().min(16).max(14_000_000).optional(),
 });

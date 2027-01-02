@@ -72,6 +72,11 @@ export const employees = pgTable('employees', {
   dependentsCount: integer('dependents_count').notNull().default(0),
   sourceVersion: integer('source_version').notNull().default(1),
   nationalId: varchar('national_id', { length: 32 }).notNull().default('079290000000'),
+  dateOfBirth: date('date_of_birth'),
+  gender: varchar('gender', { length: 16 }),
+  permanentAddress: text('permanent_address'),
+  nationalIdIssueDate: date('national_id_issue_date'),
+  nationalIdIssuePlace: varchar('national_id_issue_place', { length: 200 }),
   phone: varchar('phone', { length: 32 }).notNull().default('0909000000'),
   bankName: varchar('bank_name', { length: 64 }).notNull().default('VCB'),
   bankAccountNumber: varchar('bank_account_number', { length: 64 }).notNull().default(''),
@@ -132,6 +137,27 @@ export const hrDocuments = pgTable('hr_documents', {
   sha256: varchar('sha256', { length: 64 }).notNull(),
   byteLength: integer('byte_length').notNull(),
   previewSummary: text('preview_summary').notNull(),
+});
+
+export const employeeDependents = pgTable('employee_dependents', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  fullName: varchar('full_name', { length: 180 }).notNull(),
+  dateOfBirth: date('date_of_birth'),
+  gender: varchar('gender', { length: 16 }),
+  relationship: varchar('relationship', { length: 32 }).notNull().default('CHILD'),
+  nationalId: varchar('national_id', { length: 32 }),
+  birthCertificateNo: varchar('birth_certificate_no', { length: 64 }),
+  taxCode: varchar('tax_code', { length: 32 }),
+  deductionStartMonth: varchar('deduction_start_month', { length: 7 }),
+  deductionEndMonth: varchar('deduction_end_month', { length: 7 }),
+  vaultDocumentId: uuid('vault_document_id').references(() => hrDocuments.id, { onDelete: 'set null' }),
+  notes: text('notes'),
+  createdBy: varchar('created_by', { length: 180 }).notNull().default('system'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const workShifts = pgTable('work_shifts', {

@@ -1,11 +1,14 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type { HrDocumentCategory, SystemRole } from '@qhrm/shared';
 
-const ALLOWED_EXTENSIONS = new Set(['.pdf', '.doc', '.docx']);
+const ALLOWED_EXTENSIONS = new Set(['.pdf', '.doc', '.docx', '.jpg', '.jpeg', '.png', '.webp']);
 const ALLOWED_MIMES = new Set([
   'application/pdf',
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'image/jpeg',
+  'image/png',
+  'image/webp',
 ]);
 
 export interface EncryptedBinaryEnvelope {
@@ -39,7 +42,7 @@ export function validateHrDocumentUpload(
   if (!ALLOWED_EXTENSIONS.has(ext) || !ALLOWED_MIMES.has(mimeType)) {
     return {
       valid: false,
-      reason: 'Chỉ hỗ trợ upload file mềm định dạng PDF (.pdf) hoặc Word (.doc, .docx).',
+      reason: 'Chỉ hỗ trợ upload file PDF (.pdf), Word (.doc, .docx) hoặc ảnh CCCD/Giấy tờ (.jpg, .jpeg, .png, .webp).',
     };
   }
   return { valid: true, extension: ext };
@@ -50,6 +53,9 @@ export function validateHrDocumentUpload(
  * - .pdf  -> "%PDF-"
  * - .docx -> "PK\x03\x04" (OOXML ZIP container)
  * - .doc  -> "\xD0\xCF\x11\xE0" (OLE2 Compound File Binary)
+ * - .jpg/.jpeg -> "\xFF\xD8\xFF"
+ * - .png  -> "\x89PNG\r\n\x1A\n"
+ * - .webp -> "RIFF....WEBP"
  */
 export function validateDocumentBinary(
   buffer: Buffer,
@@ -85,6 +91,32 @@ export function validateDocumentBinary(
       buffer[3] !== 0xe0
     ) {
       return { valid: false, reason: 'Nội dung tệp không khớp chuẩn Word nhị phân (.doc).' };
+    }
+  } else if (ext === '.jpg' || ext === '.jpeg') {
+    if (buffer.length < 3 || buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) {
+      return { valid: false, reason: 'Nội dung tệp không khớp chữ ký nhị phân chuẩn ảnh JPEG (.jpg).' };
+    }
+  } else if (ext === '.png') {
+    if (
+      buffer.length < 8 ||
+      buffer[0] !== 0x89 ||
+      buffer[1] !== 0x50 ||
+      buffer[2] !== 0x4e ||
+      buffer[3] !== 0x47 ||
+      buffer[4] !== 0x0d ||
+      buffer[5] !== 0x0a ||
+      buffer[6] !== 0x1a ||
+      buffer[7] !== 0x0a
+    ) {
+      return { valid: false, reason: 'Nội dung tệp không khớp chữ ký nhị phân chuẩn ảnh PNG (.png).' };
+    }
+  } else if (ext === '.webp') {
+    if (
+      buffer.length < 12 ||
+      buffer.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+      buffer.subarray(8, 12).toString('ascii') !== 'WEBP'
+    ) {
+      return { valid: false, reason: 'Nội dung tệp không khớp chữ ký nhị phân chuẩn ảnh WebP (.webp).' };
     }
   }
   return { valid: true };

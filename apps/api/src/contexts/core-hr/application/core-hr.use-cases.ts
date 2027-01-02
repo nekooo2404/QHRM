@@ -8,8 +8,11 @@ import { randomUUID } from 'node:crypto';
 import { and, desc, eq } from 'drizzle-orm';
 import type {
   ContractType,
+  DependentRelationship,
+  EmployeeGender,
   HrDocumentCategory,
   HrmIdentityEventPayload,
+  OcrDocumentType,
   RequestContextActor,
   SystemRole,
 } from '@qhrm/shared';
@@ -21,6 +24,7 @@ import {
   attendanceConfirmations,
   attendanceRecords,
   departments,
+  employeeDependents,
   employees,
   employmentContracts,
   entityTransfers,
@@ -59,6 +63,10 @@ import {
 } from '../domain/document-vault';
 import { DocumentPageRendererService } from '../infrastructure/document-page-renderer.service';
 import { AttendanceExcelImporterService } from '../../attendance-leave/infrastructure/attendance-excel-importer.service';
+import {
+  IDENTITY_DOCUMENT_OCR_PORT,
+  type IdentityDocumentOcrPort,
+} from './identity-document-ocr.port';
 
 export interface ListEmployeesQuery {
   page?: number;
@@ -81,6 +89,7 @@ export class CoreHrUseCases {
     @Inject(VaultKmsService) private readonly vaultKms: VaultKmsService,
     @Inject(DocumentPageRendererService) private readonly pageRenderer: DocumentPageRendererService,
     @Inject(AttendanceExcelImporterService) private readonly excelImporter: AttendanceExcelImporterService,
+    @Inject(IDENTITY_DOCUMENT_OCR_PORT) private readonly ocrPort: IdentityDocumentOcrPort,
   ) {}
 
   private scopeEmployeesByRole<T extends { id: string; legalEntityId: string; departmentId: string | null }>(
@@ -354,7 +363,7 @@ export class CoreHrUseCases {
         employeeId: emp.id,
       });
 
-      const [[le], deptRows, contracts, docs, transfers, balances, recentAttendance, recentApprovals, empPayslips, allRuns, recentOutbox] =
+      const [[le], deptRows, contracts, docs, dependents, transfers, balances, recentAttendance, recentApprovals, empPayslips, allRuns, recentOutbox] =
         await Promise.all([
           db.select().from(legalEntities).where(eq(legalEntities.id, emp.legalEntityId)).limit(1),
           emp.departmentId
@@ -373,6 +382,13 @@ export class CoreHrUseCases {
                 .from(hrDocuments)
                 .where(eq(hrDocuments.employeeId, emp.id))
                 .orderBy(desc(hrDocuments.uploadedAt))
+            : Promise.resolve([]),
+          canSeeComp
+            ? db
+                .select()
+                .from(employeeDependents)
+                .where(eq(employeeDependents.employeeId, emp.id))
+                .orderBy(desc(employeeDependents.createdAt))
             : Promise.resolve([]),
           db
             .select()
@@ -428,6 +444,10 @@ export class CoreHrUseCases {
           ...emp,
           fullName: `${emp.lastName} ${emp.firstName}`,
           nationalId: canSeeComp ? emp.nationalId : `********${emp.nationalId.slice(-4)}`,
+          permanentAddress: canSeeComp ? emp.permanentAddress : null,
+          dateOfBirth: canSeeComp ? emp.dateOfBirth : null,
+          nationalIdIssueDate: canSeeComp ? emp.nationalIdIssueDate : null,
+          nationalIdIssuePlace: canSeeComp ? emp.nationalIdIssuePlace : null,
           phone: canSeeComp ? emp.phone : `******${emp.phone.slice(-4)}`,
           bankAccountNumber: canSeeComp ? emp.bankAccountNumber : '',
           legalEntityCode: le?.code ?? '',
@@ -440,6 +460,11 @@ export class CoreHrUseCases {
         canSeeSensitivePii: canSeeComp,
         canDownloadRaw: canDownloadRawDocument(actor.role),
         compliance,
+        dependents: dependents.map((dep) => ({
+          ...dep,
+          createdAt: dep.createdAt.toISOString(),
+          updatedAt: dep.updatedAt.toISOString(),
+        })),
         contracts: contracts.map((c) => ({
           ...c,
           baseSalaryVnd: canSeeComp ? c.baseSalaryVnd : 0,
@@ -512,6 +537,11 @@ export class CoreHrUseCases {
       nonTaxableAllowanceVnd?: number;
       contractType: ContractType;
       nationalId: string;
+      dateOfBirth?: string | null;
+      gender?: EmployeeGender | null;
+      permanentAddress?: string | null;
+      nationalIdIssueDate?: string | null;
+      nationalIdIssuePlace?: string | null;
       phone: string;
       bankName?: string;
       bankAccountNumber?: string;
@@ -588,6 +618,11 @@ export class CoreHrUseCases {
             dependentsCount: body.dependentsCount ?? 0,
             sourceVersion: 1,
             nationalId: body.nationalId.trim(),
+            dateOfBirth: body.dateOfBirth ?? null,
+            gender: body.gender ?? null,
+            permanentAddress: body.permanentAddress?.trim() || null,
+            nationalIdIssueDate: body.nationalIdIssueDate ?? null,
+            nationalIdIssuePlace: body.nationalIdIssuePlace?.trim() || null,
             phone: body.phone.trim(),
             bankName: body.bankName ?? 'VCB',
             bankAccountNumber: body.bankAccountNumber?.trim() ?? '',
@@ -1694,6 +1729,11 @@ export class CoreHrUseCases {
       role?: SystemRole;
       dependentsCount?: number;
       nationalId?: string;
+      dateOfBirth?: string | null;
+      gender?: EmployeeGender | null;
+      permanentAddress?: string | null;
+      nationalIdIssueDate?: string | null;
+      nationalIdIssuePlace?: string | null;
       phone?: string;
       bankName?: string;
       bankAccountNumber?: string;
@@ -1750,6 +1790,20 @@ export class CoreHrUseCases {
             role: body.role ?? emp.role,
             dependentsCount: body.dependentsCount ?? emp.dependentsCount,
             nationalId: body.nationalId?.trim() ?? emp.nationalId,
+            dateOfBirth: body.dateOfBirth !== undefined ? body.dateOfBirth : emp.dateOfBirth,
+            gender: body.gender !== undefined ? body.gender : emp.gender,
+            permanentAddress:
+              body.permanentAddress !== undefined
+                ? body.permanentAddress?.trim() || null
+                : emp.permanentAddress,
+            nationalIdIssueDate:
+              body.nationalIdIssueDate !== undefined
+                ? body.nationalIdIssueDate
+                : emp.nationalIdIssueDate,
+            nationalIdIssuePlace:
+              body.nationalIdIssuePlace !== undefined
+                ? body.nationalIdIssuePlace?.trim() || null
+                : emp.nationalIdIssuePlace,
             phone: body.phone?.trim() ?? emp.phone,
             bankName: body.bankName ?? emp.bankName,
             bankAccountNumber:
@@ -1929,6 +1983,256 @@ export class CoreHrUseCases {
       );
 
       return created;
+    });
+  }
+
+  /**
+   * Scans a Vietnamese CCCD or Dependent Document (Giấy khai sinh / CCCD người phụ thuộc)
+   * using the Hexagonal Multi-Tier OCR Adapter (QR -> optional Vision AI -> Offline Tesseract vie+eng),
+   * and optionally encrypts & stores the original scan directly into Vault KMS + RustFS S3.
+   */
+  async scanIdentityDocument(
+    actor: RequestContextActor,
+    body: {
+      documentType: OcrDocumentType;
+      fileName: string;
+      mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+      contentBase64: string;
+      employeeId?: string;
+      saveToVault?: boolean;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    const targetLegalEntityId = actor.legalEntityId ?? actor.allowedLegalEntityIds[0];
+    const auth = authorizeAction(actor, 'employee:write', {
+      enterpriseId: actor.enterpriseId,
+      legalEntityId: targetLegalEntityId,
+    });
+    if (!auth.allowed) {
+      throw new ForbiddenException(auth.guidedError);
+    }
+
+    const fileCheck = validateHrDocumentUpload(body.fileName, body.mimeType);
+    if (!fileCheck.valid) {
+      throw new BadRequestException(fileCheck.reason);
+    }
+
+    const imageBuffer = Buffer.from(body.contentBase64, 'base64');
+    const binaryCheck = validateDocumentBinary(imageBuffer, fileCheck.extension);
+    if (!binaryCheck.valid) {
+      throw new BadRequestException(binaryCheck.reason);
+    }
+
+    const extracted = await this.ocrPort.scanIdentityDocument({
+      imageBuffer,
+      fileName: body.fileName,
+      mimeType: body.mimeType,
+      documentType: body.documentType,
+    });
+
+    let vaultDocument: {
+      id: string;
+      fileName: string;
+      category: string;
+      byteLength: number;
+    } | null = null;
+
+    if (body.employeeId && body.saveToVault) {
+      const uploaded = await this.uploadDocument(
+        actor,
+        {
+          employeeId: body.employeeId,
+          category: body.documentType === 'DEPENDENT_DOC' ? 'DEPENDENT_DOC' : 'ID_CARD',
+          fileName: body.fileName,
+          mimeType: body.mimeType,
+          contentBase64: body.contentBase64,
+        },
+        headers,
+      );
+      vaultDocument = {
+        id: uploaded.id,
+        fileName: uploaded.fileName,
+        category: uploaded.category,
+        byteLength: uploaded.byteLength,
+      };
+    }
+
+    // Record immutable audit event (never store raw CCCD/PII values inside audit_logs)
+    await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'document:ocr_scan',
+        'hr_documents',
+        vaultDocument?.id ?? body.employeeId ?? actor.enterpriseId,
+        {
+          documentType: body.documentType,
+          source: extracted.source,
+          confidence: extracted.confidence,
+          savedToVault: Boolean(vaultDocument),
+          vaultDocumentId: vaultDocument?.id ?? null,
+        },
+        headers,
+      );
+    });
+
+    return {
+      extracted,
+      vaultDocument,
+    };
+  }
+
+  async createEmployeeDependent(
+    actor: RequestContextActor,
+    employeeId: string,
+    body: {
+      fullName: string;
+      dateOfBirth?: string | null;
+      gender?: EmployeeGender | null;
+      relationship: DependentRelationship;
+      nationalId?: string | null;
+      birthCertificateNo?: string | null;
+      taxCode?: string | null;
+      deductionStartMonth?: string | null;
+      deductionEndMonth?: string | null;
+      notes?: string | null;
+      documentFileName?: string;
+      documentMimeType?: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
+      documentContentBase64?: string;
+    },
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    // 1. If a scanned birth certificate / dependent ID file is attached, encrypt & store in Vault first
+    let vaultDocumentId: string | null = null;
+    if (body.documentContentBase64 && body.documentFileName && body.documentMimeType) {
+      const uploaded = await this.uploadDocument(
+        actor,
+        {
+          employeeId,
+          category: 'DEPENDENT_DOC',
+          fileName: body.documentFileName,
+          mimeType: body.documentMimeType,
+          contentBase64: body.documentContentBase64,
+        },
+        headers,
+      );
+      vaultDocumentId = uploaded.id;
+    }
+
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [emp] = await db.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
+      if (!emp) throw new BadRequestException('Không tìm thấy nhân sự.');
+
+      const auth = authorizeAction(actor, 'employee:write', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: emp.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const [created] = await db
+        .insert(employeeDependents)
+        .values({
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: emp.legalEntityId,
+          employeeId: emp.id,
+          fullName: body.fullName.trim(),
+          dateOfBirth: body.dateOfBirth ?? null,
+          gender: body.gender ?? null,
+          relationship: body.relationship,
+          nationalId: body.nationalId?.trim() || null,
+          birthCertificateNo: body.birthCertificateNo?.trim() || null,
+          taxCode: body.taxCode?.trim() || null,
+          deductionStartMonth: body.deductionStartMonth ?? null,
+          deductionEndMonth: body.deductionEndMonth ?? null,
+          vaultDocumentId,
+          notes: body.notes?.trim() || null,
+          createdBy: actor.email,
+        })
+        .returning();
+
+      const allDeps = await db
+        .select({ id: employeeDependents.id })
+        .from(employeeDependents)
+        .where(eq(employeeDependents.employeeId, emp.id));
+
+      const nextCount = Math.max(emp.dependentsCount, allDeps.length);
+      if (nextCount !== emp.dependentsCount) {
+        await db
+          .update(employees)
+          .set({ dependentsCount: nextCount, updatedAt: new Date() })
+          .where(eq(employees.id, emp.id));
+      }
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'employee_dependent:create',
+        'employee_dependents',
+        created.id,
+        {
+          employeeId: emp.id,
+          relationship: created.relationship,
+          vaultDocumentId,
+          dependentsCount: nextCount,
+        },
+        headers,
+      );
+
+      return {
+        dependent: created,
+        dependentsCount: nextCount,
+        vaultDocumentId,
+      };
+    });
+  }
+
+  async deleteEmployeeDependent(
+    actor: RequestContextActor,
+    employeeId: string,
+    dependentId: string,
+    headers?: Record<string, string | string[] | undefined>,
+  ) {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const [emp] = await db.select().from(employees).where(eq(employees.id, employeeId)).limit(1);
+      if (!emp) throw new BadRequestException('Không tìm thấy nhân sự.');
+
+      const auth = authorizeAction(actor, 'employee:write', {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: emp.legalEntityId,
+      });
+      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+      const [existing] = await db
+        .select()
+        .from(employeeDependents)
+        .where(and(eq(employeeDependents.id, dependentId), eq(employeeDependents.employeeId, emp.id)))
+        .limit(1);
+      if (!existing) throw new BadRequestException('Không tìm thấy hồ sơ người phụ thuộc.');
+
+      await db.delete(employeeDependents).where(eq(employeeDependents.id, existing.id));
+
+      const remaining = await db
+        .select({ id: employeeDependents.id })
+        .from(employeeDependents)
+        .where(eq(employeeDependents.employeeId, emp.id));
+
+      const nextCount = remaining.length;
+      await db
+        .update(employees)
+        .set({ dependentsCount: nextCount, updatedAt: new Date() })
+        .where(eq(employees.id, emp.id));
+
+      await this.actorResolver.recordAudit(
+        db,
+        actor,
+        'employee_dependent:delete',
+        'employee_dependents',
+        existing.id,
+        { employeeId: emp.id, dependentsCount: nextCount },
+        headers,
+      );
+
+      return { deleted: true, id: existing.id, dependentsCount: nextCount };
     });
   }
 }

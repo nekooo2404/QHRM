@@ -95,6 +95,7 @@ export class DocumentPageRendererService {
     totalPages: number;
     watermarkText: string;
     backgroundImageBase64?: string;
+    backgroundImageMime?: string;
   }): Buffer {
     const width = 900;
     const height = 1272; // A4 proportion
@@ -109,7 +110,10 @@ export class DocumentPageRendererService {
 
     let bodySvg: string;
     if (params.backgroundImageBase64) {
-      bodySvg = `<image href="data:image/png;base64,${params.backgroundImageBase64}" x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" />`;
+      const dataMime = params.backgroundImageMime ?? 'image/png';
+      bodySvg = `<rect x="0" y="0" width="${width}" height="${height}" fill="#f8fafc" />
+        <image href="data:${dataMime};base64,${params.backgroundImageBase64}" x="24" y="24" width="${width - 48}" height="${height - 84}" preserveAspectRatio="xMidYMid meet" />
+        <text x="64" y="${height - 24}" font-family="Be Vietnam Pro, DejaVu Sans, sans-serif" font-size="11.5" fill="#64748b">Tài liệu bảo mật nội bộ · Không được sao chép hoặc phát tán · ${escapeXml(params.watermarkText)}</text>`;
     } else {
       const linesSvg = params.pageLines
         .map(
@@ -220,6 +224,9 @@ export class DocumentPageRendererService {
     fileName: string;
     mimeType: string;
   }): Promise<{ totalPages: number; rendererMode: 'libreoffice-pdftoppm' | 'node-rasterizer' }> {
+    if (params.mimeType.startsWith('image/')) {
+      return { totalPages: 1, rendererMode: 'node-rasterizer' };
+    }
     const text = await this.extractReadableText(params.plainBuffer, params.fileName, params.mimeType);
     const lines = wrapLines(text);
     const linesPerPage = 42;
@@ -236,6 +243,39 @@ export class DocumentPageRendererService {
     pageNumber: number;
     watermarkText: string;
   }): Promise<RenderedPageResult> {
+    // 0. Direct watermarked rasterization for scanned ID / dependent image documents (.jpg, .png, .webp)
+    if (params.mimeType.startsWith('image/')) {
+      let imageBase64 = params.plainBuffer.toString('base64');
+      let imageMime = params.mimeType;
+      // Resvg supports PNG & JPEG natively; convert WebP to PNG via sharp if needed
+      if (params.mimeType === 'image/webp') {
+        try {
+          const sharpMod = await import('sharp');
+          const sharpFn = sharpMod.default ?? sharpMod;
+          const pngBuf = await sharpFn(params.plainBuffer).rotate().png().toBuffer();
+          imageBase64 = pngBuf.toString('base64');
+          imageMime = 'image/png';
+        } catch {
+          // Fallback to original buffer
+        }
+      }
+      const pngBuffer = this.renderWatermarkedPagePng({
+        fileName: params.fileName,
+        pageLines: [],
+        pageNumber: 1,
+        totalPages: 1,
+        watermarkText: params.watermarkText,
+        backgroundImageBase64: imageBase64,
+        backgroundImageMime: imageMime,
+      });
+      return {
+        pageNumber: 1,
+        totalPages: 1,
+        pngBuffer,
+        rendererMode: 'node-rasterizer',
+      };
+    }
+
     // 1. Try native LibreOffice + pdftoppm pipeline first (full-fidelity production Docker path)
     const isRealBinary =
       params.plainBuffer.subarray(0, 5).toString('ascii') === '%PDF-' ||

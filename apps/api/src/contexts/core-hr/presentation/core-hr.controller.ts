@@ -14,6 +14,7 @@ import {
 import {
   createDepartmentSchema,
   createDocumentTemplateSchema,
+  createEmployeeDependentSchema,
   createEmployeeSchema,
   createEsignEnvelopeSchema,
   createLegalEntitySchema,
@@ -21,6 +22,7 @@ import {
   importExcelSchema,
   offboardEmployeeSchema,
   renewContractSchema,
+  scanIdentityDocumentSchema,
   transferEmployeeSchema,
   updateChecklistTaskSchema,
   updateDepartmentSchema,
@@ -236,6 +238,40 @@ export class CoreHrController {
   ) {
     const body = validateWithZod(uploadDocumentSchema, rawBody);
     return this.useCases.uploadDocument(actor, body, headers);
+  }
+
+  /**
+   * Automated Vietnam CCCD & Dependent Document OCR (QR + Offline Tesseract vie+eng + optional Vision AI).
+   */
+  @Post('ocr/scan-identity')
+  scanIdentityDocument(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(scanIdentityDocumentSchema, rawBody);
+    return this.useCases.scanIdentityDocument(actor, body, headers);
+  }
+
+  @Post('employees/:id/dependents')
+  createEmployeeDependent(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createEmployeeDependentSchema, rawBody);
+    return this.useCases.createEmployeeDependent(actor, id, body, headers);
+  }
+
+  @Delete('employees/:id/dependents/:dependentId')
+  deleteEmployeeDependent(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Param('dependentId') dependentId: string,
+  ) {
+    return this.useCases.deleteEmployeeDependent(actor, id, dependentId, headers);
   }
 
   @Get('documents/:id/preview')

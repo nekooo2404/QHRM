@@ -70,4 +70,19 @@ describe('Encrypted HR Document Vault & Missing-File Compliance Checker', () => 
     expect(validateDocumentBinary(Buffer.from('plain text'), '.docx').valid).toBe(false);
     expect(validateDocumentBinary(Buffer.alloc(0), '.pdf').valid).toBe(false);
   });
+
+  it('accepts scanned ID/dependent images (.jpg, .png, .webp) with strict magic-byte validation', () => {
+    expect(validateHrDocumentUpload('cccd-front.jpg', 'image/jpeg').valid).toBe(true);
+    expect(validateHrDocumentUpload('giay-khai-sinh.png', 'image/png').valid).toBe(true);
+    expect(validateHrDocumentUpload('cccd.webp', 'image/webp').valid).toBe(true);
+    expect(validateHrDocumentUpload('fake.svg', 'image/svg+xml').valid).toBe(false);
+
+    expect(validateDocumentBinary(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), '.jpg').valid).toBe(true);
+    expect(validateDocumentBinary(Buffer.from('not-a-jpeg'), '.jpg').valid).toBe(false);
+    expect(
+      validateDocumentBinary(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), '.png').valid,
+    ).toBe(true);
+    expect(validateDocumentBinary(Buffer.from('RIFF1234WEBP'), '.webp').valid).toBe(true);
+    expect(validateDocumentBinary(Buffer.from('RIFF1234AVI '), '.webp').valid).toBe(false);
+  });
 });

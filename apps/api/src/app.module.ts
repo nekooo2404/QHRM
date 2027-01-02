@@ -19,6 +19,8 @@ import { NotificationsController } from './contexts/iam/presentation/notificatio
 import { RbacController } from './contexts/iam/presentation/rbac.controller';
 import { HealthzController } from './contexts/iam/presentation/healthz.controller';
 import { DocumentPageRendererService } from './contexts/core-hr/infrastructure/document-page-renderer.service';
+import { IDENTITY_DOCUMENT_OCR_PORT } from './contexts/core-hr/application/identity-document-ocr.port';
+import { CompositeIdentityDocumentOcrAdapter } from './contexts/core-hr/infrastructure/identity-document-ocr.adapter';
 import { CoreHrUseCases } from './contexts/core-hr/application/core-hr.use-cases';
 import { Wave2LifecycleUseCases } from './contexts/core-hr/application/wave2-lifecycle.use-cases';
 import { Wave3PerformanceUseCases } from './contexts/core-hr/application/wave3-performance.use-cases';
@@ -64,6 +66,10 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
     SsoOutboxWorkerService,
     SsoEntitlementSyncService,
     DocumentPageRendererService,
+    {
+      provide: IDENTITY_DOCUMENT_OCR_PORT,
+      useClass: CompositeIdentityDocumentOcrAdapter,
+    },
     AttendanceExcelImporterService,
     VietnamExcelReportsService,
     CoreHrUseCases,

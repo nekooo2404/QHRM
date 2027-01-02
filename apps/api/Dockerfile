@@ -21,7 +21,8 @@ RUN npm run build --workspace=@qhrm/shared \
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 
-# Install LibreOffice headless + Poppler (pdftoppm) for true copy-protected .docx/.pdf -> watermarked PNG rendering
+# Install LibreOffice headless + Poppler (pdftoppm) for copy-protected .docx/.pdf -> watermarked PNG rendering,
+# Tesseract OCR (vie+eng) + ZBar (zbarimg) for 100% offline Decree-13 Vietnam CCCD QR & Birth Certificate OCR,
 # and curl for container HEALTHCHECK
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
@@ -30,6 +31,9 @@ RUN apt-get update \
     fonts-dejavu-core \
     libreoffice-writer-nogui \
     poppler-utils \
+    tesseract-ocr \
+    tesseract-ocr-vie \
+    zbar-tools \
   && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \
@@ -37,6 +41,8 @@ ENV NODE_ENV=production \
     PORT=4100 \
     LIBREOFFICE_BIN=soffice \
     PDFTOPPM_BIN=pdftoppm \
+    TESSERACT_BIN=tesseract \
+    ZBARIMG_BIN=zbarimg \
     HOME=/tmp
 
 RUN groupadd --system --gid 1001 qhrm \

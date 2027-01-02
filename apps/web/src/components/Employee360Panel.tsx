@@ -16,11 +16,20 @@ import {
   FileSignature,
   FileText,
   Pencil,
+  Plus,
   ShieldCheck,
+  Trash2,
+  UserPlus,
   UserX,
   Wallet,
 } from 'lucide-react';
-import type { ContractType, HrDocumentCategory, SystemRole } from '@qhrm/shared';
+import type {
+  ContractType,
+  DependentRelationship,
+  EmployeeGender,
+  HrDocumentCategory,
+  SystemRole,
+} from '@qhrm/shared';
 import { apiDownloadBlob, apiRequest } from '@/lib/api';
 import {
   CONTRACT_LABELS,
@@ -37,6 +46,7 @@ import { ProtectedDocumentModal } from './ProtectedDocumentModal';
 import { SlideOverSheet } from './SlideOverSheet';
 import { SegmentedTabs } from './SegmentedTabs';
 import { TableSkeleton } from './Skeletons';
+import { IdentityOcrScannerCard, type ScannedImageFile } from './IdentityOcrScannerCard';
 
 const DOC_LABELS: Record<HrDocumentCategory, string> = {
   CONTRACT: 'Hợp đồng lao động',
@@ -46,6 +56,20 @@ const DOC_LABELS: Record<HrDocumentCategory, string> = {
   APPOINTMENT_DECISION: 'Quyết định bổ nhiệm',
   OFFBOARDING_DOSSIER: 'Hồ sơ nghỉ việc',
   ID_CARD: 'CCCD / Giấy tờ tùy thân',
+  DEPENDENT_DOC: 'Giấy tờ người phụ thuộc',
+};
+
+const GENDER_LABELS: Record<string, string> = {
+  MALE: 'Nam',
+  FEMALE: 'Nữ',
+  OTHER: 'Khác',
+};
+
+const RELATIONSHIP_LABELS: Record<DependentRelationship, string> = {
+  CHILD: 'Con ruột / Con nuôi',
+  SPOUSE: 'Vợ / Chồng',
+  PARENT: 'Cha / Mẹ',
+  OTHER: 'Người phụ thuộc khác',
 };
 
 const ATTENDANCE_STATUS_LABELS: Record<string, string> = {
@@ -79,10 +103,30 @@ export function Employee360Panel({
     role: 'EMPLOYEE' as SystemRole,
     dependentsCount: 0,
     nationalId: '',
+    dateOfBirth: '',
+    gender: '' as '' | EmployeeGender,
+    permanentAddress: '',
+    nationalIdIssueDate: '',
+    nationalIdIssuePlace: '',
     phone: '',
     bankName: 'VCB',
     bankAccountNumber: '',
     bankBranch: '',
+  });
+
+  const [depOpen, setDepOpen] = useState(false);
+  const [depBusy, setDepBusy] = useState(false);
+  const [depScannedFile, setDepScannedFile] = useState<ScannedImageFile | null>(null);
+  const [depForm, setDepForm] = useState({
+    fullName: '',
+    dateOfBirth: '',
+    gender: '' as '' | EmployeeGender,
+    relationship: 'CHILD' as DependentRelationship,
+    nationalId: '',
+    birthCertificateNo: '',
+    taxCode: '',
+    deductionStartMonth: new Date().toISOString().slice(0, 7),
+    notes: '',
   });
 
   const [renewOpen, setRenewOpen] = useState(false);
@@ -133,6 +177,11 @@ export function Employee360Panel({
       role: emp.role as SystemRole,
       dependentsCount: emp.dependentsCount ?? 0,
       nationalId: emp.nationalId ?? '',
+      dateOfBirth: emp.dateOfBirth ?? '',
+      gender: (emp.gender as '' | EmployeeGender) ?? '',
+      permanentAddress: emp.permanentAddress ?? '',
+      nationalIdIssueDate: emp.nationalIdIssueDate ?? '',
+      nationalIdIssuePlace: emp.nationalIdIssuePlace ?? '',
       phone: emp.phone ?? '',
       bankName: emp.bankName || 'VCB',
       bankAccountNumber: emp.bankAccountNumber ?? '',
@@ -194,6 +243,11 @@ export function Employee360Panel({
           role: editForm.role,
           dependentsCount: Number(editForm.dependentsCount),
           nationalId: editForm.nationalId,
+          dateOfBirth: editForm.dateOfBirth || null,
+          gender: editForm.gender || null,
+          permanentAddress: editForm.permanentAddress.trim() || null,
+          nationalIdIssueDate: editForm.nationalIdIssueDate || null,
+          nationalIdIssuePlace: editForm.nationalIdIssuePlace.trim() || null,
           phone: editForm.phone,
           bankName: editForm.bankName,
           bankAccountNumber: editForm.bankAccountNumber,
@@ -202,6 +256,72 @@ export function Employee360Panel({
       });
       toast.success(`Đã cập nhật hồ sơ của ${editForm.lastName} ${editForm.firstName}.`);
       setEditOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['employee-360', employeeId] });
+      await queryClient.invalidateQueries({ queryKey: ['employees'] });
+      await queryClient.invalidateQueries({ queryKey: ['documents'] });
+    } catch (err) {
+      handleApiError(err);
+    }
+  }
+
+  async function handleAddDependent(e: React.FormEvent) {
+    e.preventDefault();
+    setDepBusy(true);
+    try {
+      await apiRequest(`/api/v1/core-hr/employees/${emp.id}/dependents`, apiCtx, {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: depForm.fullName,
+          dateOfBirth: depForm.dateOfBirth || null,
+          gender: depForm.gender || null,
+          relationship: depForm.relationship,
+          nationalId: depForm.nationalId.trim() || null,
+          birthCertificateNo: depForm.birthCertificateNo.trim() || null,
+          taxCode: depForm.taxCode.trim() || null,
+          deductionStartMonth: depForm.deductionStartMonth || null,
+          notes: depForm.notes.trim() || null,
+          ...(depScannedFile
+            ? {
+                documentFileName: depScannedFile.fileName,
+                documentMimeType: depScannedFile.mimeType,
+                documentContentBase64: depScannedFile.contentBase64,
+              }
+            : {}),
+        }),
+      });
+      toast.success(
+        `Đã thêm người phụ thuộc ${depForm.fullName}${depScannedFile ? ' và mã hóa lưu giấy tờ vào Vault' : ''}.`,
+      );
+      setDepOpen(false);
+      setDepScannedFile(null);
+      setDepForm({
+        fullName: '',
+        dateOfBirth: '',
+        gender: '',
+        relationship: 'CHILD',
+        nationalId: '',
+        birthCertificateNo: '',
+        taxCode: '',
+        deductionStartMonth: new Date().toISOString().slice(0, 7),
+        notes: '',
+      });
+      await queryClient.invalidateQueries({ queryKey: ['employee-360', employeeId] });
+      await queryClient.invalidateQueries({ queryKey: ['employees'] });
+      await queryClient.invalidateQueries({ queryKey: ['documents'] });
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setDepBusy(false);
+    }
+  }
+
+  async function handleDeleteDependent(depId: string, depName: string) {
+    if (!window.confirm(`Xóa người phụ thuộc "${depName}" khỏi danh sách giảm trừ gia cảnh?`)) return;
+    try {
+      await apiRequest(`/api/v1/core-hr/employees/${emp.id}/dependents/${depId}`, apiCtx, {
+        method: 'DELETE',
+      });
+      toast.success(`Đã xóa người phụ thuộc ${depName}.`);
       await queryClient.invalidateQueries({ queryKey: ['employee-360', employeeId] });
       await queryClient.invalidateQueries({ queryKey: ['employees'] });
     } catch (err) {
@@ -387,56 +507,147 @@ export function Employee360Panel({
       />
 
       {tab === 'info' && (
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="apple-card space-y-2 p-5 text-sm">
-            <h3 className="text-sm font-semibold">Thông tin cá nhân & Ngân hàng</h3>
-            <InfoRow label="Số CCCD" value={emp.nationalId} mono />
-            <InfoRow label="Số điện thoại" value={emp.phone} mono />
-            <InfoRow label="Ngày vào làm" value={emp.hireDate} mono />
-            <InfoRow label="Người phụ thuộc" value={`${emp.dependentsCount} người`} mono />
-            <InfoRow label="Ngân hàng" value={`${emp.bankName || 'VCB'}${emp.bankBranch ? ` · ${emp.bankBranch}` : ''}`} />
-            <InfoRow label="Số tài khoản" value={emp.bankAccountNumber || 'Chưa cập nhật'} mono />
-          </div>
-
-          <div className="apple-card space-y-3 p-5 text-sm">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold">Hợp đồng lao động ({data.contracts.length})</h3>
-              {emp.status === 'ACTIVE' && data.canDownloadRaw && (
-                <button
-                  type="button"
-                  onClick={openRenewModal}
-                  className="text-xs font-medium hover:underline"
-                  style={{ color: 'var(--accent-primary)' }}
-                >
-                  + Tái ký mới
-                </button>
-              )}
+        <div className="space-y-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="apple-card space-y-2 p-5 text-sm">
+              <h3 className="text-sm font-semibold">Thông tin cá nhân & Ngân hàng</h3>
+              <InfoRow label="Số CCCD" value={emp.nationalId} mono />
+              <InfoRow label="Ngày sinh" value={emp.dateOfBirth || 'Chưa cập nhật'} mono />
+              <InfoRow label="Giới tính" value={emp.gender ? (GENDER_LABELS[emp.gender] ?? emp.gender) : 'Chưa cập nhật'} />
+              <InfoRow label="Ngày cấp CCCD" value={emp.nationalIdIssueDate || 'Chưa cập nhật'} mono />
+              {emp.nationalIdIssuePlace && <InfoRow label="Nơi cấp CCCD" value={emp.nationalIdIssuePlace} />}
+              <InfoRow label="Địa chỉ thường trú" value={emp.permanentAddress || 'Chưa cập nhật'} />
+              <InfoRow label="Số điện thoại" value={emp.phone} mono />
+              <InfoRow label="Ngày vào làm" value={emp.hireDate} mono />
+              <InfoRow label="Người phụ thuộc" value={`${emp.dependentsCount} người`} mono />
+              <InfoRow label="Ngân hàng" value={`${emp.bankName || 'VCB'}${emp.bankBranch ? ` · ${emp.bankBranch}` : ''}`} />
+              <InfoRow label="Số tài khoản" value={emp.bankAccountNumber || 'Chưa cập nhật'} mono />
             </div>
-            {data.contracts.map((c: any) => (
-              <div key={c.id} className="rounded-xl p-3.5 text-xs" style={{ background: 'var(--surface-canvas)' }}>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold">{c.contractNumber}</span>
-                  <span
-                    className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-                    style={{
-                      background: c.status === 'ACTIVE' ? 'var(--status-success-bg)' : 'var(--surface-subtle)',
-                      color: c.status === 'ACTIVE' ? 'var(--status-success)' : 'var(--ink-secondary)',
-                    }}
+
+            <div className="apple-card space-y-3 p-5 text-sm">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold">Hợp đồng lao động ({data.contracts.length})</h3>
+                {emp.status === 'ACTIVE' && data.canDownloadRaw && (
+                  <button
+                    type="button"
+                    onClick={openRenewModal}
+                    className="text-xs font-medium hover:underline"
+                    style={{ color: 'var(--accent-primary)' }}
                   >
-                    {CONTRACT_STATUS_LABELS[c.status] ?? c.status}
-                  </span>
-                </div>
-                <p className="mt-1 tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
-                  {CONTRACT_LABELS[c.contractType] ?? c.contractType} · {c.startDate} → {c.endDate ?? 'Không thời hạn'}
-                </p>
-                {c.baseSalaryVnd > 0 && (
-                  <p className="mt-1.5 font-semibold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
-                    Lương cơ bản: {formatVnd(c.baseSalaryVnd)} · Đóng BH: {formatVnd(c.insuranceSalaryVnd)}
-                  </p>
+                    + Tái ký mới
+                  </button>
                 )}
               </div>
-            ))}
+              {data.contracts.map((c: any) => (
+                <div key={c.id} className="rounded-xl p-3.5 text-xs" style={{ background: 'var(--surface-canvas)' }}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">{c.contractNumber}</span>
+                    <span
+                      className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                      style={{
+                        background: c.status === 'ACTIVE' ? 'var(--status-success-bg)' : 'var(--surface-subtle)',
+                        color: c.status === 'ACTIVE' ? 'var(--status-success)' : 'var(--ink-secondary)',
+                      }}
+                    >
+                      {CONTRACT_STATUS_LABELS[c.status] ?? c.status}
+                    </span>
+                  </div>
+                  <p className="mt-1 tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                    {CONTRACT_LABELS[c.contractType] ?? c.contractType} · {c.startDate} → {c.endDate ?? 'Không thời hạn'}
+                  </p>
+                  {c.baseSalaryVnd > 0 && (
+                    <p className="mt-1.5 font-semibold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
+                      Lương cơ bản: {formatVnd(c.baseSalaryVnd)} · Đóng BH: {formatVnd(c.insuranceSalaryVnd)}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
+
+          {/* Dependents Registry (PIT Family Deduction + OCR Birth Certificate / CCCD -> Vault) */}
+          {data.canSeeSensitivePii && (
+            <div className="apple-card p-5 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+                    <UserPlus className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                    Người phụ thuộc giảm trừ thuế TNCN ({(data.dependents ?? []).length})
+                  </h3>
+                  <p className="mt-0.5 text-xs" style={{ color: 'var(--ink-secondary)' }}>
+                    Quét Giấy khai sinh hoặc CCCD người phụ thuộc để tự động điền thông tin, lưu Kho mã hóa Vault và đồng bộ số người phụ thuộc sang bảng lương.
+                  </p>
+                </div>
+                {data.canDownloadRaw && (
+                  <button
+                    type="button"
+                    onClick={() => setDepOpen(true)}
+                    className="btn-primary min-h-[36px] px-3 py-1.5 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Quét giấy tờ / Thêm người phụ thuộc
+                  </button>
+                )}
+              </div>
+
+              {(data.dependents ?? []).length === 0 ? (
+                <p className="mt-3 rounded-xl px-4 py-3 text-xs" style={{ background: 'var(--surface-canvas)', color: 'var(--ink-tertiary)' }}>
+                  Chưa có hồ sơ người phụ thuộc nào được đăng ký.
+                </p>
+              ) : (
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                  {(data.dependents ?? []).map((dep: any) => (
+                    <div
+                      key={dep.id}
+                      className="flex items-start justify-between gap-3 rounded-xl p-3.5 text-xs"
+                      style={{ background: 'var(--surface-canvas)' }}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-semibold">{dep.fullName}</span>
+                          <span
+                            className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                            style={{ background: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+                          >
+                            {RELATIONSHIP_LABELS[dep.relationship as DependentRelationship] ?? dep.relationship}
+                          </span>
+                        </div>
+                        <p className="tabular-nums" style={{ color: 'var(--ink-secondary)' }}>
+                          {dep.dateOfBirth ? `Sinh ngày ${dep.dateOfBirth}` : 'Chưa rõ ngày sinh'}
+                          {dep.gender ? ` · ${GENDER_LABELS[dep.gender] ?? dep.gender}` : ''}
+                        </p>
+                        {(dep.nationalId || dep.birthCertificateNo || dep.deductionStartMonth) && (
+                          <p className="tabular-nums" style={{ color: 'var(--ink-tertiary)' }}>
+                            {dep.nationalId ? `Số định danh: ${dep.nationalId}` : ''}
+                            {dep.birthCertificateNo ? `${dep.nationalId ? ' · ' : ''}GKS: ${dep.birthCertificateNo}` : ''}
+                            {dep.deductionStartMonth ? ` · Giảm trừ từ ${dep.deductionStartMonth}` : ''}
+                          </p>
+                        )}
+                        {dep.vaultDocumentId && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                            style={{ background: 'var(--status-success-bg)', color: 'var(--status-success)' }}
+                          >
+                            <ShieldCheck className="h-3 w-3" /> Đã lưu chứng từ Vault
+                          </span>
+                        )}
+                      </div>
+                      {data.canDownloadRaw && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDependent(dep.id, dep.fullName)}
+                          title="Xóa người phụ thuộc"
+                          className="rounded-lg p-1.5 transition-colors hover:opacity-80"
+                          style={{ color: 'var(--status-danger)' }}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -584,7 +795,30 @@ export function Employee360Panel({
           </>
         }
       >
-        <form id="edit-employee-form" onSubmit={handleSaveProfile} className="grid gap-4 sm:grid-cols-2">
+        <form id="edit-employee-form" onSubmit={handleSaveProfile} className="space-y-4">
+          <IdentityOcrScannerCard
+            documentType="CCCD"
+            apiCtx={apiCtx}
+            employeeId={emp.id}
+            saveToVaultImmediately
+            onError={handleApiError}
+            onScanned={({ extracted }) => {
+              setEditForm((prev) => ({
+                ...prev,
+                lastName: extracted.lastName || prev.lastName,
+                firstName: extracted.firstName || prev.firstName,
+                nationalId: extracted.nationalId || prev.nationalId,
+                dateOfBirth: extracted.dateOfBirth || prev.dateOfBirth,
+                gender: extracted.gender || prev.gender,
+                permanentAddress: extracted.permanentAddress || prev.permanentAddress,
+                nationalIdIssueDate: extracted.issueDate || prev.nationalIdIssueDate,
+                nationalIdIssuePlace: extracted.issuePlace || prev.nationalIdIssuePlace,
+              }));
+              void queryClient.invalidateQueries({ queryKey: ['employee-360', employeeId] });
+              void queryClient.invalidateQueries({ queryKey: ['documents'] });
+            }}
+          />
+          <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Họ và tên đệm">
             <input required value={editForm.lastName} onChange={(e) => setEditForm({ ...editForm, lastName: e.target.value })} className="field-input" />
           </Field>
@@ -620,6 +854,28 @@ export function Employee360Panel({
           <Field label="Số điện thoại">
             <input required value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="field-input tabular-nums" />
           </Field>
+          <Field label="Ngày sinh">
+            <input type="date" value={editForm.dateOfBirth} onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })} className="field-input tabular-nums" />
+          </Field>
+          <Field label="Giới tính">
+            <select value={editForm.gender} onChange={(e) => setEditForm({ ...editForm, gender: e.target.value as '' | EmployeeGender })} className="field-input">
+              <option value="">— Chọn giới tính —</option>
+              <option value="MALE">Nam</option>
+              <option value="FEMALE">Nữ</option>
+              <option value="OTHER">Khác</option>
+            </select>
+          </Field>
+          <Field label="Ngày cấp CCCD">
+            <input type="date" value={editForm.nationalIdIssueDate} onChange={(e) => setEditForm({ ...editForm, nationalIdIssueDate: e.target.value })} className="field-input tabular-nums" />
+          </Field>
+          <Field label="Nơi cấp CCCD">
+            <input value={editForm.nationalIdIssuePlace} onChange={(e) => setEditForm({ ...editForm, nationalIdIssuePlace: e.target.value })} className="field-input" />
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Địa chỉ thường trú">
+              <input value={editForm.permanentAddress} onChange={(e) => setEditForm({ ...editForm, permanentAddress: e.target.value })} className="field-input" />
+            </Field>
+          </div>
           <Field label="Ngân hàng nhận lương">
             <select value={editForm.bankName} onChange={(e) => setEditForm({ ...editForm, bankName: e.target.value })} className="field-input">
               {['VCB', 'TCB', 'BIDV', 'ACB', 'VPB', 'MB', 'OTHER'].map((b) => (
@@ -634,6 +890,88 @@ export function Employee360Panel({
             <Field label="Chi nhánh ngân hàng">
               <input value={editForm.bankBranch} onChange={(e) => setEditForm({ ...editForm, bankBranch: e.target.value })} className="field-input" />
             </Field>
+          </div>
+          </div>
+        </form>
+      </SlideOverSheet>
+
+      {/* Slide-Over Sheet: Add Dependent with OCR */}
+      <SlideOverSheet
+        open={depOpen}
+        title="Thêm người phụ thuộc (OCR Giấy tờ)"
+        description={`Giảm trừ gia cảnh thuế TNCN cho ${emp.fullName} — tự động mã hóa lưu chứng từ vào Vault.`}
+        onClose={() => setDepOpen(false)}
+        width="lg"
+        footer={
+          <>
+            <button type="button" onClick={() => setDepOpen(false)} className="btn-secondary">
+              Hủy
+            </button>
+            <button type="submit" form="add-dependent-form" disabled={depBusy} className="btn-primary">
+              {depBusy ? 'Đang lưu...' : 'Lưu người phụ thuộc'}
+            </button>
+          </>
+        }
+      >
+        <form id="add-dependent-form" onSubmit={handleAddDependent} className="space-y-5">
+          <IdentityOcrScannerCard
+            documentType="DEPENDENT_DOC"
+            apiCtx={apiCtx}
+            onError={handleApiError}
+            onClear={() => setDepScannedFile(null)}
+            onScanned={({ extracted, file }) => {
+              setDepScannedFile(file);
+              setDepForm((prev) => ({
+                ...prev,
+                fullName: extracted.fullName || prev.fullName,
+                dateOfBirth: extracted.dateOfBirth || prev.dateOfBirth,
+                gender: extracted.gender || prev.gender,
+                nationalId: extracted.nationalId || prev.nationalId,
+                birthCertificateNo: extracted.birthCertificateNo || prev.birthCertificateNo,
+                relationship: extracted.suggestedRelationship || prev.relationship,
+              }));
+            }}
+          />
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <Field label="Họ và tên người phụ thuộc *">
+                <input required placeholder="Nguyễn Minh Khôi" value={depForm.fullName} onChange={(e) => setDepForm({ ...depForm, fullName: e.target.value })} className="field-input" />
+              </Field>
+            </div>
+            <Field label="Quan hệ với nhân viên">
+              <select value={depForm.relationship} onChange={(e) => setDepForm({ ...depForm, relationship: e.target.value as DependentRelationship })} className="field-input">
+                <option value="CHILD">Con ruột / Con nuôi</option>
+                <option value="SPOUSE">Vợ / Chồng</option>
+                <option value="PARENT">Cha / Mẹ</option>
+                <option value="OTHER">Người phụ thuộc khác</option>
+              </select>
+            </Field>
+            <Field label="Ngày sinh">
+              <input type="date" value={depForm.dateOfBirth} onChange={(e) => setDepForm({ ...depForm, dateOfBirth: e.target.value })} className="field-input tabular-nums" />
+            </Field>
+            <Field label="Giới tính">
+              <select value={depForm.gender} onChange={(e) => setDepForm({ ...depForm, gender: e.target.value as '' | EmployeeGender })} className="field-input">
+                <option value="">— Chọn giới tính —</option>
+                <option value="MALE">Nam</option>
+                <option value="FEMALE">Nữ</option>
+                <option value="OTHER">Khác</option>
+              </select>
+            </Field>
+            <Field label="Số CCCD / Mã định danh cá nhân">
+              <input placeholder="079222008899" value={depForm.nationalId} onChange={(e) => setDepForm({ ...depForm, nationalId: e.target.value })} className="field-input tabular-nums" />
+            </Field>
+            <Field label="Số Giấy khai sinh">
+              <input placeholder="128/2022" value={depForm.birthCertificateNo} onChange={(e) => setDepForm({ ...depForm, birthCertificateNo: e.target.value })} className="field-input tabular-nums" />
+            </Field>
+            <Field label="Tháng bắt đầu giảm trừ (YYYY-MM)">
+              <input type="month" value={depForm.deductionStartMonth} onChange={(e) => setDepForm({ ...depForm, deductionStartMonth: e.target.value })} className="field-input tabular-nums" />
+            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Ghi chú (tuỳ chọn)">
+                <input placeholder="VD: Đã nộp bản chụp giấy khai sinh" value={depForm.notes} onChange={(e) => setDepForm({ ...depForm, notes: e.target.value })} className="field-input" />
+              </Field>
+            </div>
           </div>
         </form>
       </SlideOverSheet>
