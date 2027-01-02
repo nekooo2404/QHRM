@@ -35,6 +35,8 @@ export async function GET(req: NextRequest) {
       code,
       codeVerifier: tx.codeVerifier,
       redirectUri: cfg.redirectUri,
+      tenantSlug: tx.tenantSlug,
+      req,
     });
 
     const destination = new URL(sanitizeReturnTo(tx.returnTo), publicOrigin);

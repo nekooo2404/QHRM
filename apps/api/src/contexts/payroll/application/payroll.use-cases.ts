@@ -19,10 +19,12 @@ import {
   attendanceConfirmations,
   attendancePeriods,
   attendanceRecords,
+  auditLogs,
   departments,
   emailDispatchLogs,
   employees,
   employmentContracts,
+  enterprises,
   legalEntities,
   payrollAdjustments,
   payrollRuns,
@@ -798,6 +800,34 @@ export class PayrollUseCases {
 
       const decision = transitionPayrollRunStatus(run.status as PayrollRunStatus, targetStatus);
       if (!decision.allowed) throw new BadRequestException(decision.reason);
+
+      // ADR-0005 Q6: Configurable 4-Eyes Payroll Lock (Maker != Checker) per Enterprise
+      if (decision.nextStatus === 'LOCKED') {
+        const [entPolicy] = await db
+          .select({ payrollFourEyesEnabled: enterprises.payrollFourEyesEnabled })
+          .from(enterprises)
+          .where(eq(enterprises.id, actor.enterpriseId))
+          .limit(1);
+        if (entPolicy?.payrollFourEyesEnabled) {
+          const [calcAudit] = await db
+            .select({ actorEmail: auditLogs.actorEmail })
+            .from(auditLogs)
+            .where(
+              and(
+                eq(auditLogs.resourceType, 'payroll_runs'),
+                eq(auditLogs.resourceId, run.id),
+                eq(auditLogs.action, 'payroll:calculate_run'),
+              ),
+            )
+            .orderBy(desc(auditLogs.createdAt))
+            .limit(1);
+          if (calcAudit && calcAudit.actorEmail.toLowerCase() === actor.email.toLowerCase()) {
+            throw new ForbiddenException(
+              'Chính sách 4-Eyes đang bật: Người khóa bảng lương phải khác người lập/tính bảng lương.',
+            );
+          }
+        }
+      }
 
       const [updated] = await db
         .update(payrollRuns)

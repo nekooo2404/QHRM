@@ -1,19 +1,26 @@
 import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
-import { eq, and, count } from 'drizzle-orm';
+import { eq, and, count, lte, gte } from 'drizzle-orm';
 import type {
+  AssignmentScopeType,
   EntitlementSnapshot,
   HrmModuleCode,
+  Permission,
   RequestContextActor,
+  ScopedRoleGrant,
   SystemRole,
 } from '@qhrm/shared';
 import { DatabaseService, type QhrmDb } from '../../../infrastructure/db/database.service';
 import {
+  approvalDelegations,
   auditLogs,
   departments,
+  employeeRoleAssignments,
   employees,
   enterprises,
   legalEntities,
+  rbacRoles,
 } from '../../../infrastructure/db/schema';
+import { collectDepartmentSubtree } from '../domain/rbac-policy';
 
 interface IdentityLookupRow {
   employee_id: string;
@@ -26,6 +33,7 @@ interface IdentityLookupRow {
   last_name: string;
   role: SystemRole;
   job_title: string;
+  sso_subject?: string | null;
 }
 
 function getConfiguredOwnerEmails(): Set<string> {
@@ -43,16 +51,18 @@ export class ActorResolverService {
   constructor(@Inject(DatabaseService) private readonly dbService: DatabaseService) {}
 
   /**
-   * Ensures a verified Company Owner (via SSO owner claim or `QHRM_COMPANY_OWNER_EMAILS`)
-   * ALWAYS has an ACTIVE `TENANT_ADMIN` employee profile inside their Enterprise so they
-   * can never be locked out of QHRM.
+   * Ensures a verified Company Owner or HRM App Admin (via SSO JWT claim or
+   * `QHRM_COMPANY_OWNER_EMAILS`) ALWAYS has an ACTIVE `TENANT_ADMIN` employee profile
+   * inside their Enterprise so they can never be locked out of QHRM.
    */
   private async ensureCompanyOwnerIdentity(params: {
     email: string;
+    ssoSubject?: string;
     expectedTenantSlug?: string;
     displayName?: string;
     firstName?: string;
     lastName?: string;
+    isCompanyOwner: boolean;
   }): Promise<IdentityLookupRow | null> {
     const enterprise = await this.dbService.withPlatformRead(async (db) => {
       if (params.expectedTenantSlug) {
@@ -77,10 +87,19 @@ export class ActorResolverService {
         .limit(1);
 
       if (existing) {
-        if (existing.role !== 'TENANT_ADMIN' || existing.status !== 'ACTIVE') {
+        const needsUpdate =
+          existing.role !== 'TENANT_ADMIN' ||
+          existing.status !== 'ACTIVE' ||
+          (Boolean(params.ssoSubject) && !existing.ssoSubject);
+        if (needsUpdate) {
           await db
             .update(employees)
-            .set({ role: 'TENANT_ADMIN', status: 'ACTIVE', updatedAt: new Date() })
+            .set({
+              role: 'TENANT_ADMIN',
+              status: 'ACTIVE',
+              ...(params.ssoSubject && !existing.ssoSubject ? { ssoSubject: params.ssoSubject } : {}),
+              updatedAt: new Date(),
+            })
             .where(eq(employees.id, existing.id));
         }
         return {
@@ -94,10 +113,10 @@ export class ActorResolverService {
           last_name: existing.lastName,
           role: 'TENANT_ADMIN' as SystemRole,
           job_title: existing.jobTitle,
+          sso_subject: existing.ssoSubject ?? params.ssoSubject ?? null,
         };
       }
 
-      // Auto-provision verified Company Owner into the Enterprise's default Legal Entity
       const [defaultLe] = await db
         .select()
         .from(legalEntities)
@@ -124,17 +143,18 @@ export class ActorResolverService {
           enterpriseId: enterprise.id,
           legalEntityId: defaultLe.id,
           departmentId: defaultDept?.id ?? null,
-          employeeCode: `OWNER-${codeSuffix}`,
+          employeeCode: `${params.isCompanyOwner ? 'OWNER' : 'ADMIN'}-${codeSuffix}`,
           email: params.email,
           firstName,
           lastName,
-          jobTitle: 'Chủ doanh nghiệp',
+          jobTitle: params.isCompanyOwner ? 'Chủ doanh nghiệp' : 'Quản trị ứng dụng HRM',
           role: 'TENANT_ADMIN',
           status: 'ACTIVE',
           hireDate: new Date().toISOString().slice(0, 10),
           dependentsCount: 0,
           nationalId: '000000000000',
           phone: '0900000000',
+          ssoSubject: params.ssoSubject ?? null,
           sourceVersion: 1,
         })
         .returning();
@@ -150,23 +170,36 @@ export class ActorResolverService {
         last_name: created.lastName,
         role: 'TENANT_ADMIN' as SystemRole,
         job_title: created.jobTitle,
+        sso_subject: created.ssoSubject,
       };
     });
   }
 
   async resolveActorFromVerifiedIdentity(params: {
     email: string;
+    ssoSubject?: string;
     displayName?: string;
     firstName?: string;
     lastName?: string;
     expectedTenantSlug?: string;
     isCompanyOwner?: boolean;
+    isAppAdmin?: boolean;
     requestedEntityId?: string;
   }): Promise<RequestContextActor> {
     const email = params.email.trim().toLowerCase();
-    const guaranteedOwner = Boolean(params.isCompanyOwner) || getConfiguredOwnerEmails().has(email);
+    const isCompanyOwner = Boolean(params.isCompanyOwner) || getConfiguredOwnerEmails().has(email);
+    const isAppAdmin = Boolean(params.isAppAdmin) || isCompanyOwner;
 
     let identity = await this.dbService.withPlatformRead(async (_db, client) => {
+      try {
+        const scoped = await client.query<IdentityLookupRow>(
+          `SELECT * FROM resolve_actor_identity_scoped($1, $2, $3)`,
+          [params.expectedTenantSlug ?? null, params.ssoSubject ?? null, email],
+        );
+        if (scoped.rows[0]) return scoped.rows[0];
+      } catch {
+        // Fallback when migration 0007 has not been applied in an isolated test DB
+      }
       const res = await client.query<IdentityLookupRow>(
         `SELECT * FROM resolve_actor_identity($1)`,
         [email],
@@ -174,13 +207,15 @@ export class ActorResolverService {
       return res.rows[0] ?? null;
     });
 
-    if (guaranteedOwner && (!identity || identity.role !== 'TENANT_ADMIN')) {
+    if (isAppAdmin && (!identity || identity.role !== 'TENANT_ADMIN')) {
       const healed = await this.ensureCompanyOwnerIdentity({
         email,
+        ssoSubject: params.ssoSubject,
         expectedTenantSlug: params.expectedTenantSlug,
         displayName: params.displayName,
         firstName: params.firstName,
         lastName: params.lastName,
+        isCompanyOwner,
       });
       if (healed) {
         identity = healed;
@@ -200,31 +235,121 @@ export class ActorResolverService {
       );
     }
 
-    const enterpriseEntityIds = await this.dbService.withTenantTx(
+    // Opportunistically bind verified Keycloak `sub` onto the employee record once
+    if (params.ssoSubject && !identity.sso_subject) {
+      await this.dbService.withTenantTx(identity.enterprise_id, async (db) => {
+        await db
+          .update(employees)
+          .set({ ssoSubject: params.ssoSubject, updatedAt: new Date() })
+          .where(and(eq(employees.id, identity!.employee_id), eq(employees.enterpriseId, identity!.enterprise_id)));
+      });
+    }
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const hydratedAccess = await this.dbService.withTenantTx(
       identity.enterprise_id,
       async (db) => {
-        const rows = await db
-          .select({ id: legalEntities.id })
-          .from(legalEntities)
-          .where(eq(legalEntities.enterpriseId, identity.enterprise_id));
-        return rows.map((r) => r.id);
+        const [entityRows, deptRows] = await Promise.all([
+          db
+            .select({ id: legalEntities.id })
+            .from(legalEntities)
+            .where(eq(legalEntities.enterpriseId, identity!.enterprise_id)),
+          db
+            .select({ id: departments.id, parentId: departments.parentId })
+            .from(departments)
+            .where(eq(departments.enterpriseId, identity!.enterprise_id)),
+        ]);
+
+        let scopedGrants: ScopedRoleGrant[] = [];
+        let delegatedDeptIds: string[] = [];
+        try {
+          const [assignRows, roleRows, delegationRows] = await Promise.all([
+            db
+              .select()
+              .from(employeeRoleAssignments)
+              .where(eq(employeeRoleAssignments.employeeId, identity!.employee_id)),
+            db.select().from(rbacRoles),
+            db
+              .select()
+              .from(approvalDelegations)
+              .where(
+                and(
+                  eq(approvalDelegations.delegateEmployeeId, identity!.employee_id),
+                  eq(approvalDelegations.active, true),
+                  lte(approvalDelegations.startsAt, todayIso),
+                  gte(approvalDelegations.endsAt, todayIso),
+                ),
+              ),
+          ]);
+
+          const roleById = new Map(roleRows.map((r) => [r.id, r]));
+          scopedGrants = assignRows
+            .map((a): ScopedRoleGrant | null => {
+              const roleDef = roleById.get(a.roleId);
+              if (!roleDef) return null;
+              const scopeType = a.scopeType as AssignmentScopeType;
+              const deptIds =
+                scopeType === 'DEPARTMENT_SUBTREE' && a.departmentId
+                  ? collectDepartmentSubtree([a.departmentId], deptRows)
+                  : [];
+              return {
+                roleCode: roleDef.code,
+                roleName: roleDef.name,
+                permissions: (roleDef.permissionsJson ?? []) as Permission[],
+                scopeType,
+                legalEntityIds: Array.isArray(a.legalEntityIds) ? a.legalEntityIds : [],
+                departmentIds: deptIds,
+              };
+            })
+            .filter((g): g is ScopedRoleGrant => g !== null);
+
+          const delegatedRoots = delegationRows
+            .map((d) => d.departmentId)
+            .filter((id): id is string => Boolean(id));
+          if (delegatedRoots.length > 0) {
+            delegatedDeptIds = collectDepartmentSubtree(delegatedRoots, deptRows);
+          }
+        } catch {
+          // Safe fallback before migration 0008 runs in isolated test DBs
+        }
+
+        const primaryDeptRoots = identity!.department_id ? [identity!.department_id] : [];
+        const allowedDepartmentIds = collectDepartmentSubtree(primaryDeptRoots, deptRows);
+        for (const g of scopedGrants) {
+          for (const d of g.departmentIds) {
+            if (!allowedDepartmentIds.includes(d)) allowedDepartmentIds.push(d);
+          }
+        }
+
+        return {
+          enterpriseEntityIds: entityRows.map((r) => r.id),
+          scopedGrants,
+          allowedDepartmentIds,
+          delegatedDeptIds,
+        };
       },
     );
 
-    const allowedLegalEntityIds =
-      identity.role === 'TENANT_ADMIN' || identity.role === 'PLATFORM_ADMIN'
-        ? enterpriseEntityIds
-        : [identity.legal_entity_id];
+    const extraEntityIds = new Set<string>([identity.legal_entity_id]);
+    let hasEnterpriseGrant = identity.role === 'TENANT_ADMIN' || identity.role === 'PLATFORM_ADMIN';
+    for (const g of hydratedAccess.scopedGrants) {
+      if (g.scopeType === 'ENTERPRISE') hasEnterpriseGrant = true;
+      for (const leId of g.legalEntityIds) extraEntityIds.add(leId);
+    }
+
+    const allowedLegalEntityIds = hasEnterpriseGrant
+      ? hydratedAccess.enterpriseEntityIds
+      : Array.from(extraEntityIds);
 
     const requestedEntityId = params.requestedEntityId;
     const legalEntityId =
       requestedEntityId === 'ALL'
-        ? identity.role === 'TENANT_ADMIN' || identity.role === 'PLATFORM_ADMIN'
+        ? hasEnterpriseGrant || allowedLegalEntityIds.length > 1
           ? null
           : identity.legal_entity_id
         : requestedEntityId && allowedLegalEntityIds.includes(requestedEntityId)
           ? requestedEntityId
-          : identity.role === 'TENANT_ADMIN'
+          : hasEnterpriseGrant
             ? null
             : identity.legal_entity_id;
 
@@ -233,10 +358,15 @@ export class ActorResolverService {
       email: identity.email,
       displayName: `${identity.last_name} ${identity.first_name}`,
       role: identity.role,
+      isCompanyOwner,
+      isAppAdmin,
       enterpriseId: identity.enterprise_id,
       enterpriseSlug: identity.enterprise_slug,
       legalEntityId,
       allowedLegalEntityIds,
+      allowedDepartmentIds: hydratedAccess.allowedDepartmentIds,
+      delegatedDepartmentIds: hydratedAccess.delegatedDeptIds,
+      scopedGrants: hydratedAccess.scopedGrants,
       departmentId: identity.department_id,
       employeeId: identity.employee_id,
     };
@@ -282,7 +412,7 @@ export class ActorResolverService {
 
     return {
       tenantSlug: ent.slug,
-      productCode: 'QHRM',
+      productCode: 'hrm',
       governanceMode: ent.governanceMode as EntitlementSnapshot['governanceMode'],
       subscriptionState: ent.subscriptionState as EntitlementSnapshot['subscriptionState'],
       seatLimit: ent.seatLimit,

@@ -13,6 +13,7 @@ import {
   Scale,
   Shield,
   Trash2,
+  UserCheck,
 } from 'lucide-react';
 import type { VietnamWageRegion } from '@qhrm/shared';
 import { apiRequest } from '@/lib/api';
@@ -22,11 +23,12 @@ import { SlideOverSheet } from '@/components/SlideOverSheet';
 import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
+import { RbacAccessTab } from '@/components/RbacAccessTab';
 
 export default function SettingsPage() {
   const { apiCtx, bootstrap, handleApiError } = useWorkspace();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'org' | 'policy' | 'system'>('org');
+  const [tab, setTab] = useState<'org' | 'rbac' | 'policy' | 'system'>('org');
 
   // Slide-over sheets
   const [leSheetOpen, setLeSheetOpen] = useState(false);
@@ -336,10 +338,13 @@ export default function SettingsPage() {
         onChange={setTab}
         items={[
           { id: 'org', label: 'Công ty & Phòng ban', icon: Building2 },
+          { id: 'rbac', label: 'Phân quyền & Vai trò', icon: UserCheck },
           { id: 'policy', label: 'Bảo hiểm & Thuế', icon: Scale },
           { id: 'system', label: 'Hệ thống & Bảo mật (IT)', icon: Shield },
         ]}
       />
+
+      {tab === 'rbac' && <RbacAccessTab />}
 
       {/* TAB 1: Companies & Departments */}
       {tab === 'org' && (

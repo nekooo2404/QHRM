@@ -24,6 +24,12 @@ export const enterprises = pgTable('enterprises', {
   graceEndsAt: timestamp('grace_ends_at', { withTimezone: true }).notNull(),
   allowedModules: jsonb('allowed_modules').$type<string[]>().notNull(),
   allowedEmailDomains: jsonb('allowed_email_domains').$type<string[]>().notNull(),
+  oidcIssuerUrl: text('oidc_issuer_url'),
+  oidcClientId: varchar('oidc_client_id', { length: 128 }),
+  oidcJwksUrl: text('oidc_jwks_url'),
+  oidcClientSecretRef: text('oidc_client_secret_ref'),
+  hmacSecretRef: text('hmac_secret_ref'),
+  payrollFourEyesEnabled: boolean('payroll_four_eyes_enabled').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -412,5 +418,43 @@ export const auditLogs = pgTable('audit_logs', {
   ipAddress: varchar('ip_address', { length: 64 }).notNull().default('127.0.0.1'),
   userAgent: text('user_agent'),
   metadataJson: jsonb('metadata_json').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const rbacRoles = pgTable('rbac_roles', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  code: varchar('code', { length: 64 }).notNull(),
+  name: varchar('name', { length: 140 }).notNull(),
+  description: text('description'),
+  isSystem: boolean('is_system').notNull().default(false),
+  baseRole: varchar('base_role', { length: 32 }).notNull().default('EMPLOYEE'),
+  permissionsJson: jsonb('permissions_json').$type<string[]>().notNull().default([]),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const employeeRoleAssignments = pgTable('employee_role_assignments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  roleId: uuid('role_id').notNull().references(() => rbacRoles.id, { onDelete: 'cascade' }),
+  scopeType: varchar('scope_type', { length: 32 }).notNull().default('SELF'),
+  legalEntityIds: jsonb('legal_entity_ids').$type<string[]>().notNull().default([]),
+  departmentId: uuid('department_id').references(() => departments.id, { onDelete: 'set null' }),
+  assignedBy: varchar('assigned_by', { length: 180 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const approvalDelegations = pgTable('approval_delegations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  delegatorEmployeeId: uuid('delegator_employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  delegateEmployeeId: uuid('delegate_employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  departmentId: uuid('department_id').references(() => departments.id, { onDelete: 'set null' }),
+  startsAt: date('starts_at').notNull(),
+  endsAt: date('ends_at').notNull(),
+  reason: text('reason').notNull(),
+  active: boolean('active').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });

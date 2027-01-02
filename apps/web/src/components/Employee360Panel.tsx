@@ -63,7 +63,7 @@ export function Employee360Panel({
   employeeId: string;
   compact?: boolean;
 }) {
-  const { apiCtx, handleApiError } = useWorkspace();
+  const { apiCtx, bootstrap, handleApiError } = useWorkspace();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<'info' | 'docs' | 'attendance' | 'payroll'>('info');
   const [previewDoc, setPreviewDoc] = useState<any>(null);
@@ -274,6 +274,34 @@ export function Employee360Panel({
               >
                 {EMPLOYEE_STATUS_LABELS[emp.status] ?? emp.status}
               </span>
+              {emp.ssoAccountStatus && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium"
+                  style={{
+                    background:
+                      emp.ssoAccountStatus === 'LINKED'
+                        ? 'var(--accent-soft)'
+                        : emp.ssoAccountStatus === 'SYNC_FAILED'
+                          ? 'var(--status-danger-bg)'
+                          : 'var(--status-warning-bg)',
+                    color:
+                      emp.ssoAccountStatus === 'LINKED'
+                        ? 'var(--accent-primary)'
+                        : emp.ssoAccountStatus === 'SYNC_FAILED'
+                          ? 'var(--status-danger)'
+                          : 'var(--status-warning)',
+                  }}
+                >
+                  <ShieldCheck className="h-3 w-3" />
+                  {emp.ssoAccountStatus === 'LINKED'
+                    ? 'SSO đã liên kết'
+                    : emp.ssoAccountStatus === 'SYNCING'
+                      ? 'Đang đồng bộ SSO'
+                      : emp.ssoAccountStatus === 'SYNC_FAILED'
+                        ? 'Lỗi đồng bộ SSO'
+                        : 'Chưa liên kết SSO'}
+                </span>
+              )}
               <span className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>
                 {emp.legalEntityCode} · {emp.departmentName}
               </span>
@@ -292,9 +320,19 @@ export function Employee360Panel({
               </Link>
             )}
             {data.canDownloadRaw && (
-              <button type="button" onClick={openEditModal} className="btn-secondary min-h-[36px] px-3 py-1.5 text-xs">
-                <Pencil className="h-3.5 w-3.5" /> Chỉnh sửa
-              </button>
+              <>
+                <a
+                  href={`${bootstrap?.ssoWorkspaceHubUrl ?? 'https://sso.qtsgroup.vn'}/#/users`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-secondary min-h-[36px] px-3 py-1.5 text-xs"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" /> Bảo mật / Mật khẩu SSO
+                </a>
+                <button type="button" onClick={openEditModal} className="btn-secondary min-h-[36px] px-3 py-1.5 text-xs">
+                  <Pencil className="h-3.5 w-3.5" /> Chỉnh sửa
+                </button>
+              </>
             )}
             {emp.status === 'ACTIVE' && data.canDownloadRaw && (
               <>

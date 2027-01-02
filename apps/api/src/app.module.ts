@@ -12,6 +12,8 @@ import { SsoEntitlementSyncService } from './contexts/iam/infrastructure/sso-ent
 import { SSO_INTEGRATION_PORT } from './contexts/iam/application/sso-integration.port';
 import { LiveSsoAdapter, LocalDevSsoAdapter } from './contexts/iam/infrastructure/sso-adapters';
 import { IamController } from './contexts/iam/presentation/iam.controller';
+import { InternalSsoController } from './contexts/iam/presentation/internal-sso.controller';
+import { RbacController } from './contexts/iam/presentation/rbac.controller';
 import { HealthzController } from './contexts/iam/presentation/healthz.controller';
 import { DocumentPageRendererService } from './contexts/core-hr/infrastructure/document-page-renderer.service';
 import { CoreHrUseCases } from './contexts/core-hr/application/core-hr.use-cases';
@@ -36,6 +38,8 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
   controllers: [
     HealthzController,
     IamController,
+    InternalSsoController,
+    RbacController,
     CoreHrController,
     AttendanceLeaveController,
     PayrollController,

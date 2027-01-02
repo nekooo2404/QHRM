@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { NextRequest, NextResponse } from 'next/server';
 import {
   derivePkceChallenge,
@@ -21,12 +22,23 @@ export {
 
 export const OIDC_TX_COOKIE = 'qhrm_oidc_tx';
 export const SESSION_COOKIE = 'qhrm_session';
+export const LAST_TENANT_COOKIE = 'qhrm_last_tenant';
+
+const SAFE_TENANT_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+export function sanitizeTenantSlug(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().toLowerCase();
+  if (!cleaned || cleaned === 'platform' || cleaned === 'master') return null;
+  return SAFE_TENANT_SLUG_RE.test(cleaned) ? cleaned : null;
+}
 
 export interface OidcTxPayload {
   state: string;
   nonce: string;
   codeVerifier: string;
   returnTo: string;
+  tenantSlug?: string;
   createdAt: number;
 }
 
@@ -37,6 +49,18 @@ export interface OidcSessionPayload {
   expiresAt: number; // epoch ms
   email: string;
   displayName: string;
+  tenantSlug?: string;
+}
+
+export interface ResolvedOidcConfig {
+  issuer: string;
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  endSessionEndpoint: string;
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  postLogoutRedirectUri: string;
   tenantSlug?: string;
 }
 
@@ -52,6 +76,20 @@ export function getInternalApiBase(): string {
     /\/$/,
     '',
   );
+}
+
+export function getSsoPortalUrl(): string {
+  const configured = process.env.SSO_BASE_URL?.trim();
+  if (configured) return configured.replace(/\/$/, '');
+  const issuer = process.env.OIDC_ISSUER?.trim();
+  if (issuer) {
+    try {
+      return new URL(issuer).origin;
+    } catch {
+      // fall through
+    }
+  }
+  return 'https://sso.qtsgroup.vn';
 }
 
 export const DEFAULT_PRODUCTION_APP_URL = 'https://hrm.qtsgroup.vn';
@@ -75,10 +113,17 @@ export function getPublicAppOrigin(req?: {
   return process.env.NODE_ENV === 'production' ? DEFAULT_PRODUCTION_APP_URL : 'http://localhost:3100';
 }
 
+function extractSlugFromIssuer(issuer: string): string | undefined {
+  const match = issuer.match(/\/realms\/([^/?#]+)/i);
+  const slug = match?.[1]?.trim().toLowerCase();
+  if (!slug || slug === 'platform' || slug === 'master') return undefined;
+  return slug;
+}
+
 export function getOidcConfig(req?: {
   headers: { get(name: string): string | null };
   nextUrl: { origin: string };
-}) {
+}): ResolvedOidcConfig {
   const appOrigin = getPublicAppOrigin(req);
   const issuer = (process.env.OIDC_ISSUER ?? 'https://sso.qtsgroup.vn/realms/platform').replace(/\/$/, '');
   const clientId = process.env.OIDC_CLIENT_ID ?? 'qts-hrm-prod';
@@ -94,7 +139,78 @@ export function getOidcConfig(req?: {
     clientSecret,
     redirectUri,
     postLogoutRedirectUri,
+    tenantSlug: extractSlugFromIssuer(issuer),
   };
+}
+
+function getInternalWebSecretHeader(): string {
+  const raw =
+    process.env.INTERNAL_WEB_SECRET?.trim() ||
+    process.env.SESSION_SECRET?.trim() ||
+    'qhrm-local-dev-internal-web-secret';
+  return createHash('sha256').update(`qhrm-internal-web:${raw}`).digest('hex');
+}
+
+/**
+ * Resolves tenant-specific OIDC issuer + client_id + Vault client_secret from QHRM API
+ * for Multi-Tenant Realm-per-Tenant authentication, falling back gracefully to default env config.
+ */
+export async function resolveOidcConfigForTenant(
+  rawTenantSlug: string | null | undefined,
+  req?: {
+    headers: { get(name: string): string | null };
+    nextUrl: { origin: string };
+  },
+): Promise<ResolvedOidcConfig | null> {
+  const fallback = getOidcConfig(req);
+  const tenantSlug = sanitizeTenantSlug(rawTenantSlug);
+  if (!tenantSlug) {
+    return null;
+  }
+
+  try {
+    const res = await fetch(
+      `${getInternalApiBase()}/api/v1/internal/web/oidc-config?tenant=${encodeURIComponent(tenantSlug)}`,
+      {
+        headers: { 'x-internal-web-secret': getInternalWebSecretHeader() },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(4_000),
+      },
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        found?: boolean;
+        issuer?: string;
+        clientId?: string;
+        clientSecret?: string;
+      };
+      if (json.found && json.issuer && json.clientId) {
+        const issuer = json.issuer.replace(/\/$/, '');
+        const clientSecret =
+          json.clientSecret ||
+          (json.clientId === fallback.clientId ? fallback.clientSecret : '');
+        return {
+          issuer,
+          authorizationEndpoint: `${issuer}/protocol/openid-connect/auth`,
+          tokenEndpoint: `${issuer}/protocol/openid-connect/token`,
+          endSessionEndpoint: `${issuer}/protocol/openid-connect/logout`,
+          clientId: json.clientId,
+          clientSecret,
+          redirectUri: fallback.redirectUri,
+          postLogoutRedirectUri: fallback.postLogoutRedirectUri,
+          tenantSlug,
+        };
+      }
+    }
+  } catch {
+    // Fall through to env fallback check below
+  }
+
+  // Fallback for the primary configured tenant (e.g., before migration backfill)
+  if (fallback.tenantSlug && fallback.tenantSlug === tenantSlug) {
+    return fallback;
+  }
+  return null;
 }
 
 function getSessionEncryptionKey(): Buffer {
@@ -127,7 +243,6 @@ export function writeSessionCookie(
   const sealed = sealCookiePayload(session);
   const chunks = splitCookieChunks(SESSION_COOKIE, sealed);
   const nextNames = new Set(chunks.map((c) => c.name));
-  // Clear any legacy single cookie or stale higher-indexed chunks
   for (const staleName of findCookieChunkNames(SESSION_COOKIE, existingCookies)) {
     if (!nextNames.has(staleName)) {
       res.cookies.delete(staleName);
@@ -136,6 +251,9 @@ export function writeSessionCookie(
   const opts = cookieSecurityOptions(maxAgeSeconds);
   for (const chunk of chunks) {
     res.cookies.set(chunk.name, chunk.value, opts);
+  }
+  if (session.tenantSlug) {
+    res.cookies.set(LAST_TENANT_COOKIE, session.tenantSlug, cookieSecurityOptions(30 * 86_400));
   }
 }
 
@@ -162,8 +280,11 @@ export async function exchangeAuthorizationCode(params: {
   code: string;
   codeVerifier: string;
   redirectUri?: string;
+  tenantSlug?: string;
+  req?: { headers: { get(name: string): string | null }; nextUrl: { origin: string } };
 }): Promise<OidcSessionPayload> {
-  const cfg = getOidcConfig();
+  const cfg =
+    (await resolveOidcConfigForTenant(params.tenantSlug, params.req)) ?? getOidcConfig(params.req);
   const form = new URLSearchParams({
     grant_type: 'authorization_code',
     client_id: cfg.clientId,
@@ -199,11 +320,13 @@ export async function exchangeAuthorizationCode(params: {
   const email = String(claims.email ?? claims.preferred_username ?? '').trim().toLowerCase();
   const displayName = String(claims.name ?? email);
   const tenantSlug =
-    typeof claims.tenant_slug === 'string'
-      ? claims.tenant_slug
-      : typeof claims.tenantSlug === 'string'
-        ? claims.tenantSlug
-        : undefined;
+    sanitizeTenantSlug(
+      typeof claims.tenant_slug === 'string'
+        ? claims.tenant_slug
+        : typeof claims.tenantSlug === 'string'
+          ? claims.tenantSlug
+          : params.tenantSlug ?? cfg.tenantSlug,
+    ) ?? undefined;
 
   return {
     accessToken: json.access_token,
@@ -220,7 +343,7 @@ export async function refreshOidcSession(
   current: OidcSessionPayload,
 ): Promise<OidcSessionPayload | null> {
   if (!current.refreshToken) return null;
-  const cfg = getOidcConfig();
+  const cfg = (await resolveOidcConfigForTenant(current.tenantSlug)) ?? getOidcConfig();
   const form = new URLSearchParams({
     grant_type: 'refresh_token',
     client_id: cfg.clientId,

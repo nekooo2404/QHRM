@@ -45,6 +45,7 @@ describe('Keycloak OIDC JWT Cryptographic JWKS Verification', () => {
       email: 'thaomn@qtsgroup.vn',
       name: 'Mai Thảo',
       is_company_owner: true,
+      app_admin_products: ['hrm', 'qsystem'],
     })
       .setProtectedHeader({ alg: 'RS256', kid: 'keycloak-qts-1' })
       .setIssuer('https://sso.qtsgroup.vn/realms/qts')
@@ -63,6 +64,7 @@ describe('Keycloak OIDC JWT Cryptographic JWKS Verification', () => {
     expect(verified.tenantSlug).toBe('qts');
     expect(verified.displayName).toBe('Mai Thảo');
     expect(verified.isCompanyOwner).toBe(true);
+    expect(verified.isAppAdmin).toBe(true);
   });
 
   it('rejects forged JWTs signed by an untrusted key, expired tokens, or wrong issuer', async () => {

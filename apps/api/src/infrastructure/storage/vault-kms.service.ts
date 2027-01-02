@@ -162,6 +162,68 @@ export class VaultKmsService {
     }
   }
 
+  async putEnterpriseHmacSecret(enterpriseId: string, hmacSecret: string): Promise<string> {
+    const secretPath = `secret/data/qhrm/enterprises/${enterpriseId}/sso-hmac`;
+    const res = await fetch(`${this.vaultAddr}/v1/${secretPath}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Vault-Token': this.vaultToken,
+      },
+      body: JSON.stringify({
+        data: {
+          hmac_secret: hmacSecret,
+          enterprise_id: enterpriseId,
+          updated_at: new Date().toISOString(),
+        },
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) {
+      throw new Error(`Vault write HMAC secret failed (${res.status}): ${await res.text()}`);
+    }
+    return `vault:${secretPath}`;
+  }
+
+  async putEnterpriseOidcClientSecret(enterpriseId: string, clientSecret: string): Promise<string> {
+    const secretPath = `secret/data/qhrm/enterprises/${enterpriseId}/oidc-client`;
+    const res = await fetch(`${this.vaultAddr}/v1/${secretPath}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Vault-Token': this.vaultToken,
+      },
+      body: JSON.stringify({
+        data: {
+          client_secret: clientSecret,
+          enterprise_id: enterpriseId,
+          updated_at: new Date().toISOString(),
+        },
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) {
+      throw new Error(`Vault write OIDC client secret failed (${res.status}): ${await res.text()}`);
+    }
+    return `vault:${secretPath}`;
+  }
+
+  async getEnterpriseOidcClientSecret(enterpriseId: string): Promise<string | null> {
+    try {
+      const secretPath = `secret/data/qhrm/enterprises/${enterpriseId}/oidc-client`;
+      const res = await fetch(`${this.vaultAddr}/v1/${secretPath}`, {
+        method: 'GET',
+        headers: { 'X-Vault-Token': this.vaultToken },
+        signal: AbortSignal.timeout(3_000),
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as { data?: { data?: { client_secret?: string } } };
+      return json.data?.data?.client_secret ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async healthCheck(): Promise<boolean> {
     try {
       const res = await fetch(`${this.vaultAddr}/v1/sys/health`, {

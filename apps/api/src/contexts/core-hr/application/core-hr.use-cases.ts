@@ -33,7 +33,11 @@ import {
   statutoryPolicies,
 } from '../../../infrastructure/db/schema';
 import { ActorResolverService } from '../../iam/infrastructure/actor-resolver.service';
-import { authorizeAction, getRoleScope } from '../../iam/domain/rbac-policy';
+import {
+  authorizeAction,
+  canViewEmployeeSensitivePii,
+  getRoleScope,
+} from '../../iam/domain/rbac-policy';
 import { evaluateEntitlementCeiling } from '../../iam/domain/entitlement-guard';
 import {
   SSO_INTEGRATION_PORT,
@@ -84,18 +88,33 @@ export class CoreHrUseCases {
     rows: T[],
   ): T[] {
     const scope = getRoleScope(actor.role);
+    const allowedDepts = new Set<string>([
+      ...(actor.allowedDepartmentIds ?? []),
+      ...(actor.delegatedDepartmentIds ?? []),
+      ...(actor.departmentId ? [actor.departmentId] : []),
+    ]);
+    const hasScopedEntityGrants = (actor.scopedGrants ?? []).some(
+      (g) => g.scopeType === 'ENTERPRISE' || g.scopeType === 'LEGAL_ENTITIES',
+    );
+
     return rows.filter((e) => {
+      if (e.id === actor.employeeId) return true;
       if (actor.legalEntityId && e.legalEntityId !== actor.legalEntityId) return false;
-      if (scope === 'LEGAL_ENTITY' && !actor.allowedLegalEntityIds.includes(e.legalEntityId)) {
-        return false;
+      if (hasScopedEntityGrants && actor.allowedLegalEntityIds.includes(e.legalEntityId)) {
+        return true;
       }
-      if (scope === 'DEPARTMENT' && actor.departmentId && e.departmentId !== actor.departmentId) {
-        return false;
+      if (scope === 'ENTERPRISE' || scope === 'PLATFORM') return true;
+      if (scope === 'LEGAL_ENTITY') {
+        return actor.allowedLegalEntityIds.includes(e.legalEntityId);
       }
-      if (scope === 'SELF' && e.id !== actor.employeeId) {
-        return false;
+      if (scope === 'DEPARTMENT') {
+        return Boolean(e.departmentId && allowedDepts.has(e.departmentId));
       }
-      return true;
+      // SELF scope (plus any delegated departments for time-bounded approval)
+      if (actor.delegatedDepartmentIds && e.departmentId && actor.delegatedDepartmentIds.includes(e.departmentId)) {
+        return true;
+      }
+      return e.id === actor.employeeId;
     });
   }
 
@@ -229,8 +248,11 @@ export class CoreHrUseCases {
           uploadedCategories: docsByEmp.get(e.id) ?? [],
         });
 
-        const isSelf = e.id === actor.employeeId;
-        const allowPii = canSeeSalary || isSelf;
+        const allowPii = canViewEmployeeSensitivePii(actor, {
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: e.legalEntityId,
+          employeeId: e.id,
+        });
 
         return {
           ...e,
@@ -241,17 +263,18 @@ export class CoreHrUseCases {
           legalEntityCode: le?.code ?? '',
           legalEntityName: le?.name ?? '',
           departmentName: dept?.name ?? '',
-          missingDocCategories: compliance.missingCategories,
+          missingDocCategories: allowPii ? compliance.missingCategories : [],
           isDocCompliant: compliance.isCompliant,
-          contract: contract
-            ? {
-                ...contract,
-                baseSalaryVnd: allowPii ? contract.baseSalaryVnd : 0,
-                insuranceSalaryVnd: allowPii ? contract.insuranceSalaryVnd : 0,
-                taxableAllowanceVnd: allowPii ? contract.taxableAllowanceVnd : 0,
-                nonTaxableAllowanceVnd: allowPii ? contract.nonTaxableAllowanceVnd : 0,
-              }
-            : null,
+          contract:
+            contract && allowPii
+              ? {
+                  ...contract,
+                  baseSalaryVnd: contract.baseSalaryVnd,
+                  insuranceSalaryVnd: contract.insuranceSalaryVnd,
+                  taxableAllowanceVnd: contract.taxableAllowanceVnd,
+                  nonTaxableAllowanceVnd: contract.nonTaxableAllowanceVnd,
+                }
+              : null,
         };
       });
 
@@ -325,24 +348,32 @@ export class CoreHrUseCases {
         }
       }
 
-      const canSeeComp = isSelf || this.canViewSensitiveCompensation(actor.role);
+      const canSeeComp = canViewEmployeeSensitivePii(actor, {
+        enterpriseId: actor.enterpriseId,
+        legalEntityId: emp.legalEntityId,
+        employeeId: emp.id,
+      });
 
-      const [[le], deptRows, contracts, docs, transfers, balances, recentAttendance, recentApprovals, empPayslips, allRuns] =
+      const [[le], deptRows, contracts, docs, transfers, balances, recentAttendance, recentApprovals, empPayslips, allRuns, recentOutbox] =
         await Promise.all([
           db.select().from(legalEntities).where(eq(legalEntities.id, emp.legalEntityId)).limit(1),
           emp.departmentId
             ? db.select().from(departments).where(eq(departments.id, emp.departmentId)).limit(1)
             : Promise.resolve([]),
-          db
-            .select()
-            .from(employmentContracts)
-            .where(eq(employmentContracts.employeeId, emp.id))
-            .orderBy(desc(employmentContracts.startDate)),
-          db
-            .select()
-            .from(hrDocuments)
-            .where(eq(hrDocuments.employeeId, emp.id))
-            .orderBy(desc(hrDocuments.uploadedAt)),
+          canSeeComp
+            ? db
+                .select()
+                .from(employmentContracts)
+                .where(eq(employmentContracts.employeeId, emp.id))
+                .orderBy(desc(employmentContracts.startDate))
+            : Promise.resolve([]),
+          canSeeComp
+            ? db
+                .select()
+                .from(hrDocuments)
+                .where(eq(hrDocuments.employeeId, emp.id))
+                .orderBy(desc(hrDocuments.uploadedAt))
+            : Promise.resolve([]),
           db
             .select()
             .from(entityTransfers)
@@ -369,6 +400,12 @@ export class CoreHrUseCases {
             ? db.select().from(payslips).where(eq(payslips.employeeId, emp.id))
             : Promise.resolve([]),
           db.select().from(payrollRuns),
+          db
+            .select()
+            .from(ssoOutboxEvents)
+            .where(eq(ssoOutboxEvents.employeeCode, emp.employeeCode))
+            .orderBy(desc(ssoOutboxEvents.createdAt))
+            .limit(3),
         ]);
 
       const runMap = new Map(allRuns.map((r) => [r.id, r]));
@@ -377,16 +414,30 @@ export class CoreHrUseCases {
         uploadedCategories: docs.map((d) => d.category as HrDocumentCategory),
       });
 
+      const latestOutbox = recentOutbox[0] ?? null;
+      const ssoAccountStatus: 'LINKED' | 'SYNCING' | 'SYNC_FAILED' | 'UNLINKED' = emp.ssoSubject
+        ? 'LINKED'
+        : latestOutbox?.status === 'DLQ'
+          ? 'SYNC_FAILED'
+          : latestOutbox && (latestOutbox.status === 'PENDING' || latestOutbox.status === 'RETRYING')
+            ? 'SYNCING'
+            : 'UNLINKED';
+
       return {
         employee: {
           ...emp,
           fullName: `${emp.lastName} ${emp.firstName}`,
           nationalId: canSeeComp ? emp.nationalId : `********${emp.nationalId.slice(-4)}`,
           phone: canSeeComp ? emp.phone : `******${emp.phone.slice(-4)}`,
+          bankAccountNumber: canSeeComp ? emp.bankAccountNumber : '',
           legalEntityCode: le?.code ?? '',
           legalEntityName: le?.name ?? '',
           departmentName: deptRows[0]?.name ?? '',
+          ssoAccountStatus,
+          lastSsoSyncAt: latestOutbox?.sentAt?.toISOString() ?? null,
+          lastSsoSyncError: latestOutbox?.lastError ?? null,
         },
+        canSeeSensitivePii: canSeeComp,
         canDownloadRaw: canDownloadRawDocument(actor.role),
         compliance,
         contracts: contracts.map((c) => ({

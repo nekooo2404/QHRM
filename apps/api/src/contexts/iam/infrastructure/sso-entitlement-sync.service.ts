@@ -1,14 +1,20 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { EntitlementSnapshot } from '@qhrm/shared';
 import { DatabaseService } from '../../../infrastructure/db/database.service';
-import { enterprises } from '../../../infrastructure/db/schema';
+import { employees, enterprises } from '../../../infrastructure/db/schema';
 import { SSO_INTEGRATION_PORT, type SsoIntegrationPort } from '../application/sso-integration.port';
+import {
+  LiveSsoAdapter,
+  type SsoOwnershipSnapshot,
+} from './sso-adapters';
 
 /**
- * Synchronizes Enterprise Entitlement Ceiling snapshots from Enterprise SSO Control Plane
- * into PostgreSQL `enterprises` so plan renewals, seat upgrades, Grace Period transitions,
- * and module changes propagate automatically in production (`SSO_MODE=live`).
+ * Synchronizes Enterprise Entitlement Ceiling & Company Owner / App Admin ownership
+ * from QTS SSO Control Plane into PostgreSQL `enterprises` + `employees`:
+ * - Instant push via `POST /api/v1/internal/sso/entitlements-push` (ADR-0005 Q9/Q11)
+ * - 5-minute background reconciliation loop as network safety net
+ * - Preserves full historical HR/payroll data when Company Owner hands over to a successor
  */
 @Injectable()
 export class SsoEntitlementSyncService implements OnModuleInit, OnModuleDestroy {
@@ -36,10 +42,11 @@ export class SsoEntitlementSyncService implements OnModuleInit, OnModuleDestroy 
     if (this.timer) clearInterval(this.timer);
   }
 
-  async syncEnterpriseById(enterpriseId: string, tenantSlug: string): Promise<EntitlementSnapshot> {
-    const productCode = process.env.SSO_PRODUCT_CODE ?? 'QHRM';
-    const snapshot = await this.ssoPort.fetchEntitlementSnapshot(tenantSlug, productCode);
-
+  async applyEntitlementAndOwnership(
+    enterpriseId: string,
+    snapshot: EntitlementSnapshot,
+    ownership?: SsoOwnershipSnapshot,
+  ): Promise<EntitlementSnapshot> {
     await this.dbService.withPlatformRead(async (db) => {
       await db
         .update(enterprises)
@@ -55,7 +62,56 @@ export class SsoEntitlementSyncService implements OnModuleInit, OnModuleDestroy 
         .where(eq(enterprises.id, enterpriseId));
     });
 
+    if (ownership && (ownership.companyOwnerEmail || ownership.appAdminEmails.length > 0)) {
+      const authoritativeAdmins = new Set<string>(ownership.appAdminEmails.map((e) => e.toLowerCase()));
+      if (ownership.companyOwnerEmail) {
+        authoritativeAdmins.add(ownership.companyOwnerEmail.toLowerCase());
+      }
+
+      await this.dbService.withTenantTx(enterpriseId, async (db) => {
+        const tenantEmps = await db.select().from(employees);
+        for (const emp of tenantEmps) {
+          const emailLower = emp.email.trim().toLowerCase();
+          const shouldBeTenantAdmin = authoritativeAdmins.has(emailLower);
+
+          if (shouldBeTenantAdmin && (emp.role !== 'TENANT_ADMIN' || emp.status !== 'ACTIVE')) {
+            await db
+              .update(employees)
+              .set({
+                role: 'TENANT_ADMIN',
+                status: 'ACTIVE',
+                ...(ownership.companyOwnerEmail === emailLower && ownership.companyOwnerSubject && !emp.ssoSubject
+                  ? { ssoSubject: ownership.companyOwnerSubject }
+                  : {}),
+                updatedAt: new Date(),
+              })
+              .where(and(eq(employees.id, emp.id), eq(employees.enterpriseId, enterpriseId)));
+          } else if (!shouldBeTenantAdmin && emp.role === 'TENANT_ADMIN') {
+            // ADR-0005 Q11: Former Company Owner / revoked App Admin loses TENANT_ADMIN
+            // immediately while keeping all historical HR, attendance & payroll records intact.
+            await db
+              .update(employees)
+              .set({
+                role: 'EMPLOYEE',
+                updatedAt: new Date(),
+              })
+              .where(and(eq(employees.id, emp.id), eq(employees.enterpriseId, enterpriseId)));
+          }
+        }
+      });
+    }
+
     return snapshot;
+  }
+
+  async syncEnterpriseById(enterpriseId: string, tenantSlug: string): Promise<EntitlementSnapshot> {
+    const productCode = (process.env.SSO_PRODUCT_CODE ?? 'hrm').trim().toLowerCase();
+    if (this.ssoPort instanceof LiveSsoAdapter) {
+      const parsed = await this.ssoPort.fetchFullSiloSnapshot(tenantSlug, productCode);
+      return this.applyEntitlementAndOwnership(enterpriseId, parsed.entitlement, parsed.ownership);
+    }
+    const snapshot = await this.ssoPort.fetchEntitlementSnapshot(tenantSlug, productCode);
+    return this.applyEntitlementAndOwnership(enterpriseId, snapshot);
   }
 
   async syncAllEnterprises(): Promise<number> {

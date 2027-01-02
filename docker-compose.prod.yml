@@ -167,6 +167,7 @@ services:
       SSO_OAUTH_TOKEN_URL: ${SSO_OAUTH_TOKEN_URL:-https://sso.qtsgroup.vn/realms/platform/protocol/openid-connect/token}
       SSO_OAUTH_CLIENT_ID: ${SSO_OAUTH_CLIENT_ID:-qts-hrm-prod}
       SSO_OAUTH_CLIENT_SECRET: ${SSO_OAUTH_CLIENT_SECRET}
+      SESSION_SECRET: ${SESSION_SECRET}
       QHRM_COMPANY_OWNER_EMAILS: ${QHRM_COMPANY_OWNER_EMAILS:-}
       EMAIL_PROVIDER: ${EMAIL_PROVIDER:-resend}
       EMAIL_FROM: ${EMAIL_FROM:-QHRM Payroll & HR <no-reply@qtsgroup.vn>}

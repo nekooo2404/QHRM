@@ -10,6 +10,16 @@ export type SystemRole =
   | 'EMPLOYEE';
 
 export type DataScope = 'PLATFORM' | 'ENTERPRISE' | 'LEGAL_ENTITY' | 'DEPARTMENT' | 'SELF';
+export type AssignmentScopeType = 'ENTERPRISE' | 'LEGAL_ENTITIES' | 'DEPARTMENT_SUBTREE' | 'SELF';
+
+export interface ScopedRoleGrant {
+  roleCode: string;
+  roleName: string;
+  permissions: Permission[];
+  scopeType: AssignmentScopeType;
+  legalEntityIds: string[];
+  departmentIds: string[];
+}
 
 export type Permission =
   | 'enterprise:manage'
@@ -119,10 +129,15 @@ export interface RequestContextActor {
   email: string;
   displayName: string;
   role: SystemRole;
+  isCompanyOwner?: boolean;
+  isAppAdmin?: boolean;
   enterpriseId: string;
   enterpriseSlug: string;
   legalEntityId: string | null; // null means Group View across all legal entities in Enterprise
   allowedLegalEntityIds: string[];
+  allowedDepartmentIds?: string[];
+  delegatedDepartmentIds?: string[];
+  scopedGrants?: ScopedRoleGrant[];
   departmentId: string | null;
   employeeId: string | null;
 }

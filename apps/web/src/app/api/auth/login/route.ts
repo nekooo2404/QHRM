@@ -1,19 +1,51 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  LAST_TENANT_COOKIE,
   OIDC_TX_COOKIE,
   cookieSecurityOptions,
   derivePkceChallenge,
   generatePkceVerifier,
   generateRandomState,
-  getOidcConfig,
+  getSsoPortalUrl,
+  resolveOidcConfigForTenant,
   sanitizeReturnTo,
+  sanitizeTenantSlug,
   sealCookiePayload,
   type OidcTxPayload,
 } from '@/lib/oidc-server';
 
+/**
+ * Multi-Tenant OIDC Login Entrypoint (ADR-0005 Q1 & Q8):
+ * - If `?tenant=<slug>` is supplied (e.g. 1-click launch from SSO Workspace Hub or returning
+ *   handshake from SSO Unified Login) OR browser remembers `qhrm_last_tenant`, starts PKCE S256
+ *   directly against that Enterprise's Keycloak Realm.
+ * - Otherwise redirects seamlessly to QTS SSO Unified Login (`https://sso.qtsgroup.vn/?continue_app=hrm`)
+ *   so users of ANY Enterprise (company domain OR `@gmail.com`) authenticate once and land
+ *   straight back in QHRM without cluttering QHRM's single-button `/login` screen.
+ */
 export async function GET(req: NextRequest) {
-  const cfg = getOidcConfig(req);
   const returnTo = sanitizeReturnTo(req.nextUrl.searchParams.get('returnTo'));
+  const forceSwitch = req.nextUrl.searchParams.get('switch') === '1';
+  const queryTenant = sanitizeTenantSlug(req.nextUrl.searchParams.get('tenant'));
+  const cookieTenant = forceSwitch
+    ? null
+    : sanitizeTenantSlug(req.cookies.get(LAST_TENANT_COOKIE)?.value);
+
+  const requestedTenant = queryTenant ?? cookieTenant;
+  const cfg = requestedTenant ? await resolveOidcConfigForTenant(requestedTenant, req) : null;
+
+  if (!cfg) {
+    const ssoPortal = new URL('/', getSsoPortalUrl());
+    ssoPortal.searchParams.set('continue_app', 'hrm');
+    if (returnTo && returnTo !== '/') {
+      ssoPortal.searchParams.set('return_to', returnTo);
+    }
+    const res = NextResponse.redirect(ssoPortal.toString());
+    if (forceSwitch || cookieTenant) {
+      res.cookies.delete(LAST_TENANT_COOKIE);
+    }
+    return res;
+  }
 
   const codeVerifier = generatePkceVerifier();
   const codeChallenge = derivePkceChallenge(codeVerifier);
@@ -35,6 +67,7 @@ export async function GET(req: NextRequest) {
     nonce,
     codeVerifier,
     returnTo,
+    tenantSlug: cfg.tenantSlug,
     createdAt: Date.now(),
   };
 
