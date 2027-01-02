@@ -35,15 +35,37 @@ export interface OidcJwtVerificationConfig {
 export interface VerifiedOidcClaims {
   sub: string;
   email: string;
+  displayName?: string;
+  firstName?: string;
+  lastName?: string;
   tenantSlug?: string;
   roles: string[];
+  isCompanyOwner: boolean;
   raw: JWTPayload;
+}
+
+const OWNER_ROLE_NAMES = new Set([
+  'COMPANY_OWNER',
+  'TENANT_ADMIN',
+  'OWNER',
+  'GLOBAL_ADMIN',
+  'QHRM_OWNER',
+  'HRM_OWNER',
+]);
+
+function extractRealmSlugFromIssuer(issuer: unknown): string | undefined {
+  if (typeof issuer !== 'string') return undefined;
+  const match = issuer.match(/\/realms\/([^/?#]+)/i);
+  const slug = match?.[1]?.trim().toLowerCase();
+  if (!slug || slug === 'platform' || slug === 'master') return undefined;
+  return slug;
 }
 
 /**
  * Cryptographically verifies a Keycloak / Enterprise SSO OIDC Bearer JWT
  * against the remote JWKS endpoint (or injected keyResolver in tests),
- * validating signature, `iss`, `aud`, `exp`, and extracting `email` & `tenant_slug`.
+ * validating signature, `iss`, `aud`, `exp`, and extracting `email`, `tenant_slug`,
+ * and Company Owner claims.
  */
 export async function verifyKeycloakOidcJwt(
   token: string,
@@ -65,12 +87,13 @@ export async function verifyKeycloakOidcJwt(
   if (!email) {
     throw new UnauthorizedException('JWT từ SSO thiếu claim email / preferred_username.');
   }
+
   const tenantSlug =
-    typeof payload.tenant_slug === 'string'
+    typeof payload.tenant_slug === 'string' && payload.tenant_slug.trim()
       ? payload.tenant_slug.trim().toLowerCase()
-      : typeof payload.tenantSlug === 'string'
+      : typeof payload.tenantSlug === 'string' && payload.tenantSlug.trim()
         ? payload.tenantSlug.trim().toLowerCase()
-        : undefined;
+        : extractRealmSlugFromIssuer(payload.iss);
 
   const realmRoles =
     typeof payload.realm_access === 'object' &&
@@ -79,11 +102,33 @@ export async function verifyKeycloakOidcJwt(
       ? ((payload.realm_access as { roles: string[] }).roles ?? [])
       : [];
 
+  const resourceRoles: string[] = [];
+  if (typeof payload.resource_access === 'object' && payload.resource_access !== null) {
+    for (const entry of Object.values(payload.resource_access as Record<string, { roles?: unknown }>)) {
+      if (entry && Array.isArray(entry.roles)) {
+        for (const role of entry.roles) {
+          if (typeof role === 'string') resourceRoles.push(role);
+        }
+      }
+    }
+  }
+
+  const allRoles = Array.from(new Set([...realmRoles, ...resourceRoles]));
+  const hasOwnerRole = allRoles.some((r) => OWNER_ROLE_NAMES.has(r.trim().toUpperCase()));
+  const explicitOwnerClaim =
+    payload.is_company_owner === true ||
+    payload.isCompanyOwner === true ||
+    String(payload.persona ?? '').toUpperCase() === 'COMPANY_OWNER';
+
   return {
     sub: String(payload.sub ?? email),
     email,
+    displayName: typeof payload.name === 'string' ? payload.name.trim() : undefined,
+    firstName: typeof payload.given_name === 'string' ? payload.given_name.trim() : undefined,
+    lastName: typeof payload.family_name === 'string' ? payload.family_name.trim() : undefined,
     tenantSlug,
-    roles: realmRoles,
+    roles: allRoles,
+    isCompanyOwner: hasOwnerRole || explicitOwnerClaim,
     raw: payload,
   };
 }
@@ -159,7 +204,11 @@ export class OidcJwtAuthGuard implements CanActivate {
         });
         req.actor = await this.actorResolver.resolveActorFromVerifiedIdentity({
           email: verified.email,
+          displayName: verified.displayName,
+          firstName: verified.firstName,
+          lastName: verified.lastName,
           expectedTenantSlug: verified.tenantSlug,
+          isCompanyOwner: verified.isCompanyOwner,
           requestedEntityId: req.headers['x-legal-entity-id']
             ? String(req.headers['x-legal-entity-id'])
             : undefined,

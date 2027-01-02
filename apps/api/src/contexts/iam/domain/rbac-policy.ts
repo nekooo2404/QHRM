@@ -47,6 +47,8 @@ const ROLE_PERMISSIONS: Record<SystemRole, ReadonlySet<Permission>> = {
     'leave:request',
     'leave:approve',
     'payroll:read',
+    'payroll:calculate',
+    'payroll:review',
     'payroll:approve',
     'payroll:lock',
     'payslip:read_self',

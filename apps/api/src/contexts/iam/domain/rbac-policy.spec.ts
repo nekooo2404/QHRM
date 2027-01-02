@@ -49,7 +49,7 @@ describe('RBAC & Data Scope Policy', () => {
     expect(payrollCalc.allowed).toBe(true);
   });
 
-  it('allows TENANT_ADMIN (Company Owner) to transfer employees across LegalEntities in the same Enterprise', () => {
+  it('allows TENANT_ADMIN (Company Owner) to transfer employees and run full payroll lifecycle', () => {
     const owner: RequestContextActor = {
       ...baseActor,
       role: 'TENANT_ADMIN',
@@ -61,6 +61,24 @@ describe('RBAC & Data Scope Policy', () => {
       legalEntityId: 'le-2',
     });
     expect(decision.allowed).toBe(true);
+    expect(
+      authorizeAction(owner, 'payroll:calculate', {
+        enterpriseId: 'ent-1',
+        legalEntityId: 'le-2',
+      }).allowed,
+    ).toBe(true);
+    expect(
+      authorizeAction(owner, 'payroll:review', {
+        enterpriseId: 'ent-1',
+        legalEntityId: 'le-2',
+      }).allowed,
+    ).toBe(true);
+    expect(
+      authorizeAction(owner, 'payroll:lock', {
+        enterpriseId: 'ent-1',
+        legalEntityId: 'le-2',
+      }).allowed,
+    ).toBe(true);
   });
 
   it('restricts LINE_MANAGER leave approval to their own Department', () => {

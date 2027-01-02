@@ -9,6 +9,7 @@ import type {
 import { DatabaseService, type QhrmDb } from '../../../infrastructure/db/database.service';
 import {
   auditLogs,
+  departments,
   employees,
   enterprises,
   legalEntities,
@@ -27,24 +28,164 @@ interface IdentityLookupRow {
   job_title: string;
 }
 
+function getConfiguredOwnerEmails(): Set<string> {
+  const raw = process.env.QHRM_COMPANY_OWNER_EMAILS ?? '';
+  return new Set(
+    raw
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  );
+}
+
 @Injectable()
 export class ActorResolverService {
   constructor(@Inject(DatabaseService) private readonly dbService: DatabaseService) {}
 
-  async resolveActorFromVerifiedIdentity(params: {
+  /**
+   * Ensures a verified Company Owner (via SSO owner claim or `QHRM_COMPANY_OWNER_EMAILS`)
+   * ALWAYS has an ACTIVE `TENANT_ADMIN` employee profile inside their Enterprise so they
+   * can never be locked out of QHRM.
+   */
+  private async ensureCompanyOwnerIdentity(params: {
     email: string;
     expectedTenantSlug?: string;
+    displayName?: string;
+    firstName?: string;
+    lastName?: string;
+  }): Promise<IdentityLookupRow | null> {
+    const enterprise = await this.dbService.withPlatformRead(async (db) => {
+      if (params.expectedTenantSlug) {
+        const [matched] = await db
+          .select()
+          .from(enterprises)
+          .where(eq(enterprises.slug, params.expectedTenantSlug.toLowerCase()))
+          .limit(1);
+        if (matched) return matched;
+      }
+      const [first] = await db.select().from(enterprises).limit(1);
+      return first ?? null;
+    });
+
+    if (!enterprise) return null;
+
+    return this.dbService.withTenantTx(enterprise.id, async (db) => {
+      const [existing] = await db
+        .select()
+        .from(employees)
+        .where(and(eq(employees.enterpriseId, enterprise.id), eq(employees.email, params.email)))
+        .limit(1);
+
+      if (existing) {
+        if (existing.role !== 'TENANT_ADMIN' || existing.status !== 'ACTIVE') {
+          await db
+            .update(employees)
+            .set({ role: 'TENANT_ADMIN', status: 'ACTIVE', updatedAt: new Date() })
+            .where(eq(employees.id, existing.id));
+        }
+        return {
+          employee_id: existing.id,
+          enterprise_id: enterprise.id,
+          enterprise_slug: enterprise.slug,
+          legal_entity_id: existing.legalEntityId,
+          department_id: existing.departmentId,
+          email: existing.email,
+          first_name: existing.firstName,
+          last_name: existing.lastName,
+          role: 'TENANT_ADMIN' as SystemRole,
+          job_title: existing.jobTitle,
+        };
+      }
+
+      // Auto-provision verified Company Owner into the Enterprise's default Legal Entity
+      const [defaultLe] = await db
+        .select()
+        .from(legalEntities)
+        .where(eq(legalEntities.enterpriseId, enterprise.id))
+        .limit(1);
+
+      if (!defaultLe) return null;
+
+      const [defaultDept] = await db
+        .select()
+        .from(departments)
+        .where(eq(departments.legalEntityId, defaultLe.id))
+        .limit(1);
+
+      const parts = (params.displayName ?? '').trim().split(/\s+/).filter(Boolean);
+      const firstName = params.firstName || (parts.length > 0 ? parts[parts.length - 1] : 'Owner');
+      const lastName =
+        params.lastName || (parts.length > 1 ? parts.slice(0, -1).join(' ') : enterprise.name);
+
+      const codeSuffix = params.email.split('@')[0].replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 8) || 'OWNER';
+      const [created] = await db
+        .insert(employees)
+        .values({
+          enterpriseId: enterprise.id,
+          legalEntityId: defaultLe.id,
+          departmentId: defaultDept?.id ?? null,
+          employeeCode: `OWNER-${codeSuffix}`,
+          email: params.email,
+          firstName,
+          lastName,
+          jobTitle: 'Chủ doanh nghiệp',
+          role: 'TENANT_ADMIN',
+          status: 'ACTIVE',
+          hireDate: new Date().toISOString().slice(0, 10),
+          dependentsCount: 0,
+          nationalId: '000000000000',
+          phone: '0900000000',
+          sourceVersion: 1,
+        })
+        .returning();
+
+      return {
+        employee_id: created.id,
+        enterprise_id: enterprise.id,
+        enterprise_slug: enterprise.slug,
+        legal_entity_id: created.legalEntityId,
+        department_id: created.departmentId,
+        email: created.email,
+        first_name: created.firstName,
+        last_name: created.lastName,
+        role: 'TENANT_ADMIN' as SystemRole,
+        job_title: created.jobTitle,
+      };
+    });
+  }
+
+  async resolveActorFromVerifiedIdentity(params: {
+    email: string;
+    displayName?: string;
+    firstName?: string;
+    lastName?: string;
+    expectedTenantSlug?: string;
+    isCompanyOwner?: boolean;
     requestedEntityId?: string;
   }): Promise<RequestContextActor> {
     const email = params.email.trim().toLowerCase();
+    const guaranteedOwner = Boolean(params.isCompanyOwner) || getConfiguredOwnerEmails().has(email);
 
-    const identity = await this.dbService.withPlatformRead(async (_db, client) => {
+    let identity = await this.dbService.withPlatformRead(async (_db, client) => {
       const res = await client.query<IdentityLookupRow>(
         `SELECT * FROM resolve_actor_identity($1)`,
         [email],
       );
       return res.rows[0] ?? null;
     });
+
+    if (guaranteedOwner && (!identity || identity.role !== 'TENANT_ADMIN')) {
+      const healed = await this.ensureCompanyOwnerIdentity({
+        email,
+        expectedTenantSlug: params.expectedTenantSlug,
+        displayName: params.displayName,
+        firstName: params.firstName,
+        lastName: params.lastName,
+      });
+      if (healed) {
+        identity = healed;
+      }
+    }
 
     if (!identity) {
       throw new UnauthorizedException(`Không tìm thấy hồ sơ nhân sự tương ứng với email ${email}.`);
