@@ -42,4 +42,8 @@ export const TENANT_SCOPED_TABLES = [
   'lifecycle_checklist_tasks',
   'payroll_formula_components',
   'salary_advances',
+  'kpi_cycles',
+  'kpi_evaluations',
+  'kpi_evaluation_items',
+  'probation_reviews',
 ] as const;

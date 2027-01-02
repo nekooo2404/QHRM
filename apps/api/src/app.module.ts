@@ -20,7 +20,9 @@ import { HealthzController } from './contexts/iam/presentation/healthz.controlle
 import { DocumentPageRendererService } from './contexts/core-hr/infrastructure/document-page-renderer.service';
 import { CoreHrUseCases } from './contexts/core-hr/application/core-hr.use-cases';
 import { Wave2LifecycleUseCases } from './contexts/core-hr/application/wave2-lifecycle.use-cases';
+import { Wave3PerformanceUseCases } from './contexts/core-hr/application/wave3-performance.use-cases';
 import { CoreHrController } from './contexts/core-hr/presentation/core-hr.controller';
+import { PerformanceController } from './contexts/core-hr/presentation/performance.controller';
 import { AttendanceExcelImporterService } from './contexts/attendance-leave/infrastructure/attendance-excel-importer.service';
 import { AttendanceLeaveUseCases } from './contexts/attendance-leave/application/attendance-leave.use-cases';
 import { Wave1OperationsUseCases } from './contexts/attendance-leave/application/wave1-operations.use-cases';
@@ -47,6 +49,7 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
     NotificationsController,
     RbacController,
     CoreHrController,
+    PerformanceController,
     AttendanceLeaveController,
     PayrollController,
   ],
@@ -64,6 +67,7 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
     VietnamExcelReportsService,
     CoreHrUseCases,
     Wave2LifecycleUseCases,
+    Wave3PerformanceUseCases,
     AttendanceLeaveUseCases,
     Wave1OperationsUseCases,
     PayrollUseCases,

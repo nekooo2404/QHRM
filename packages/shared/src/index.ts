@@ -748,3 +748,149 @@ export const decideSalaryAdvanceSchema = z.object({
   decision: z.enum(['APPROVE', 'REJECT']),
   rejectionReason: z.string().trim().max(500).optional(),
 });
+
+// ---------------------------------------------------------------------------
+// Wave 3: Performance Reviews (KPI) & 60-Day Probation Reviews
+// ---------------------------------------------------------------------------
+export type KpiCycleType = 'MONTHLY' | 'QUARTERLY' | 'SEMI_ANNUAL' | 'ANNUAL';
+export type KpiCycleStatus = 'DRAFT' | 'OPEN' | 'LOCKED';
+export type KpiEvaluationStatus = 'PENDING_SELF' | 'PENDING_MANAGER' | 'CALIBRATED' | 'FINALIZED';
+export type KpiGrade = 'S' | 'A' | 'B' | 'C' | 'D';
+export type ProbationReviewStatus = 'PENDING_SELF' | 'PENDING_MANAGER' | 'COMPLETED';
+export type ProbationRecommendation = 'PASS_TO_OFFICIAL' | 'EXTEND_PROBATION' | 'TERMINATE';
+
+export interface KpiGradeMultipliers {
+  S: number;
+  A: number;
+  B: number;
+  C: number;
+  D: number;
+}
+
+export interface ProbationCriterionScore {
+  key: string;
+  label: string;
+  weightPct: number;
+  selfScore?: number | null;
+  managerScore?: number | null;
+  comment?: string;
+}
+
+export const kpiGradeMultipliersSchema = z.object({
+  S: z.coerce.number().min(0).max(5).default(1.5),
+  A: z.coerce.number().min(0).max(5).default(1.2),
+  B: z.coerce.number().min(0).max(5).default(1.0),
+  C: z.coerce.number().min(0).max(5).default(0.5),
+  D: z.coerce.number().min(0).max(5).default(0),
+});
+
+export const createKpiCycleSchema = z.object({
+  legalEntityId: z.string().uuid().optional().nullable(),
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(40)
+    .regex(/^[A-Z0-9_-]+$/),
+  name: z.string().trim().min(3).max(160),
+  cycleType: z.enum(['MONTHLY', 'QUARTERLY', 'SEMI_ANNUAL', 'ANNUAL']).default('QUARTERLY'),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  payoutPeriodYear: z.coerce.number().int().min(2020).max(2100),
+  payoutPeriodMonth: z.coerce.number().int().min(1).max(12),
+  defaultBonusBasePct: z.coerce.number().min(0).max(500).default(15),
+  gradeMultipliers: kpiGradeMultipliersSchema.optional(),
+  autoEnrollActiveEmployees: z.boolean().default(true),
+});
+
+export const kpiGoalItemInputSchema = z.object({
+  title: z.string().trim().min(2).max(200),
+  metricUnit: z.string().trim().max(40).default('%'),
+  targetValue: z.string().trim().min(1).max(100),
+  actualValue: z.string().trim().max(100).optional(),
+  weightPct: z.coerce.number().int().min(1).max(100),
+  selfScore: z.coerce.number().min(0).max(100).optional().nullable(),
+  managerScore: z.coerce.number().min(0).max(100).optional().nullable(),
+  evidenceNote: z.string().trim().max(500).optional(),
+});
+
+export const createKpiEvaluationSchema = z.object({
+  cycleId: z.string().uuid(),
+  employeeId: z.string().uuid(),
+  items: z.array(kpiGoalItemInputSchema).min(1).max(15).optional(),
+});
+
+export const submitKpiSelfReviewSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        actualValue: z.string().trim().max(100).optional(),
+        selfScore: z.coerce.number().min(0).max(100),
+        evidenceNote: z.string().trim().max(500).optional(),
+      }),
+    )
+    .min(1),
+  selfComment: z.string().trim().max(1000).optional(),
+});
+
+export const submitKpiManagerReviewSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        actualValue: z.string().trim().max(100).optional(),
+        managerScore: z.coerce.number().min(0).max(100),
+        evidenceNote: z.string().trim().max(500).optional(),
+      }),
+    )
+    .min(1),
+  managerComment: z.string().trim().max(1000).optional(),
+  approvedBonusVnd: z.coerce.number().int().min(0).max(2_000_000_000).optional(),
+  finalizeNow: z.boolean().default(true),
+});
+
+export const syncKpiBonusToPayrollSchema = z.object({
+  periodYear: z.coerce.number().int().min(2020).max(2100).optional(),
+  periodMonth: z.coerce.number().int().min(1).max(12).optional(),
+  overrideAmountVnd: z.coerce.number().int().min(0).max(2_000_000_000).optional(),
+});
+
+export const createProbationReviewSchema = z.object({
+  employeeId: z.string().uuid(),
+  probationStartDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  probationEndDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+export const submitProbationSelfSchema = z.object({
+  criteriaScores: z
+    .array(
+      z.object({
+        key: z.string().trim().min(1).max(40),
+        selfScore: z.coerce.number().min(1).max(5),
+        comment: z.string().trim().max(400).optional(),
+      }),
+    )
+    .min(1),
+  selfReflection: z.string().trim().min(3).max(2000),
+});
+
+export const decideProbationReviewSchema = z.object({
+  criteriaScores: z
+    .array(
+      z.object({
+        key: z.string().trim().min(1).max(40),
+        managerScore: z.coerce.number().min(1).max(5),
+        comment: z.string().trim().max(400).optional(),
+      }),
+    )
+    .min(1),
+  managerFeedback: z.string().trim().min(3).max(2000),
+  recommendation: z.enum(['PASS_TO_OFFICIAL', 'EXTEND_PROBATION', 'TERMINATE']),
+  proposedContractType: z.enum(['FIXED_TERM_12M', 'FIXED_TERM_36M', 'INDEFINITE']).optional(),
+  proposedBaseSalaryVnd: z.coerce.number().int().min(1_000_000).max(2_000_000_000).optional(),
+  proposedInsuranceSalaryVnd: z.coerce.number().int().min(1_000_000).max(2_000_000_000).optional(),
+  autoRenewContract: z.boolean().default(true),
+  autoIssueEsignContract: z.boolean().default(true),
+  autoSpawnOffboarding: z.boolean().default(true),
+});

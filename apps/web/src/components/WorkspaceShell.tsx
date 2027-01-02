@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  Award,
   Building2,
   CalendarClock,
   ExternalLink,
@@ -94,6 +95,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       ? [
           { href: '/employees', label: t('employees'), icon: Users, locked: false },
           { href: '/attendance', label: t('attendance'), icon: CalendarClock, locked: false },
+          { href: '/performance', label: t('performance'), icon: Award, locked: false },
           { href: '/payroll', label: t('payroll'), icon: Wallet, locked: payrollLocked },
           { href: '/settings', label: t('settings'), icon: Settings, locked: false },
         ]

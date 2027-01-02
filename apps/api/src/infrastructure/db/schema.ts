@@ -677,3 +677,96 @@ export const salaryAdvances = pgTable('salary_advances', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------------------
+// Wave 3: Performance Reviews (KPI) & 60-Day Probation Reviews
+// ---------------------------------------------------------------------------
+export const kpiCycles = pgTable('kpi_cycles', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').references(() => legalEntities.id, { onDelete: 'cascade' }),
+  code: varchar('code', { length: 40 }).notNull(),
+  name: varchar('name', { length: 160 }).notNull(),
+  cycleType: varchar('cycle_type', { length: 24 }).notNull().default('QUARTERLY'),
+  startDate: date('start_date').notNull(),
+  endDate: date('end_date').notNull(),
+  payoutPeriodYear: integer('payout_period_year').notNull(),
+  payoutPeriodMonth: integer('payout_period_month').notNull(),
+  status: varchar('status', { length: 24 }).notNull().default('OPEN'),
+  defaultBonusBasePct: numeric('default_bonus_base_pct', { precision: 6, scale: 2 }).notNull().default('15.00'),
+  gradeMultipliersJson: jsonb('grade_multipliers_json')
+    .$type<{ S: number; A: number; B: number; C: number; D: number }>()
+    .notNull()
+    .default({ S: 1.5, A: 1.2, B: 1.0, C: 0.5, D: 0 }),
+  createdBy: varchar('created_by', { length: 180 }).notNull().default('system'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const kpiEvaluations = pgTable('kpi_evaluations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'cascade' }),
+  cycleId: uuid('cycle_id').notNull().references(() => kpiCycles.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  reviewerEmployeeId: uuid('reviewer_employee_id').references(() => employees.id, { onDelete: 'set null' }),
+  status: varchar('status', { length: 24 }).notNull().default('PENDING_SELF'),
+  selfScore: numeric('self_score', { precision: 5, scale: 2 }),
+  managerScore: numeric('manager_score', { precision: 5, scale: 2 }),
+  finalScore: numeric('final_score', { precision: 5, scale: 2 }),
+  grade: varchar('grade', { length: 4 }),
+  bonusMultiplier: numeric('bonus_multiplier', { precision: 4, scale: 2 }),
+  recommendedBonusVnd: bigint('recommended_bonus_vnd', { mode: 'number' }).notNull().default(0),
+  approvedBonusVnd: bigint('approved_bonus_vnd', { mode: 'number' }).notNull().default(0),
+  selfComment: text('self_comment'),
+  managerComment: text('manager_comment'),
+  payrollAdjustmentId: uuid('payroll_adjustment_id').references(() => payrollAdjustments.id, { onDelete: 'set null' }),
+  syncedToPayrollAt: timestamp('synced_to_payroll_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const kpiEvaluationItems = pgTable('kpi_evaluation_items', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  evaluationId: uuid('evaluation_id').notNull().references(() => kpiEvaluations.id, { onDelete: 'cascade' }),
+  title: varchar('title', { length: 200 }).notNull(),
+  metricUnit: varchar('metric_unit', { length: 40 }).notNull().default('%'),
+  targetValue: varchar('target_value', { length: 100 }).notNull(),
+  actualValue: varchar('actual_value', { length: 100 }),
+  weightPct: integer('weight_pct').notNull(),
+  selfScore: numeric('self_score', { precision: 5, scale: 2 }),
+  managerScore: numeric('manager_score', { precision: 5, scale: 2 }),
+  evidenceNote: text('evidence_note'),
+  sortOrder: integer('sort_order').notNull().default(0),
+});
+
+export const probationReviews = pgTable('probation_reviews', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  probationContractId: uuid('probation_contract_id').references(() => employmentContracts.id, { onDelete: 'set null' }),
+  probationStartDate: date('probation_start_date').notNull(),
+  probationEndDate: date('probation_end_date').notNull(),
+  status: varchar('status', { length: 24 }).notNull().default('PENDING_SELF'),
+  criteriaScoresJson: jsonb('criteria_scores_json')
+    .$type<Array<{ key: string; label: string; weightPct: number; selfScore?: number | null; managerScore?: number | null; comment?: string }>>()
+    .notNull()
+    .default([]),
+  overallScorePct: numeric('overall_score_pct', { precision: 5, scale: 2 }),
+  selfReflection: text('self_reflection'),
+  managerFeedback: text('manager_feedback'),
+  recommendation: varchar('recommendation', { length: 32 }),
+  proposedContractType: varchar('proposed_contract_type', { length: 32 }),
+  proposedBaseSalaryVnd: bigint('proposed_base_salary_vnd', { mode: 'number' }),
+  proposedInsuranceSalaryVnd: bigint('proposed_insurance_salary_vnd', { mode: 'number' }),
+  renewedContractId: uuid('renewed_contract_id').references(() => employmentContracts.id, { onDelete: 'set null' }),
+  issuedEsignEnvelopeId: uuid('issued_esign_envelope_id').references(() => esignEnvelopes.id, { onDelete: 'set null' }),
+  spawnedChecklistId: uuid('spawned_checklist_id').references(() => lifecycleChecklists.id, { onDelete: 'set null' }),
+  decidedBy: varchar('decided_by', { length: 180 }),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  createdBy: varchar('created_by', { length: 180 }).notNull().default('system'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
