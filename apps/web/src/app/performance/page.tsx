@@ -98,7 +98,7 @@ export default function PerformancePage() {
   const [autoIssueEsignContract, setAutoIssueEsignContract] = useState(true);
   const [autoSpawnOffboarding, setAutoSpawnOffboarding] = useState(true);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ['performance-overview', apiCtx.actorEmail, apiCtx.legalEntityId, selectedCycleId],
     queryFn: () => {
       const qs = new URLSearchParams();
@@ -112,7 +112,7 @@ export default function PerformancePage() {
 
   const { data: empList } = useQuery({
     queryKey: ['perf-employees', apiCtx.actorEmail, apiCtx.legalEntityId],
-    queryFn: () => apiRequest<{ items: any[] }>('/api/v1/core-hr/employees?page=1&pageSize=200', apiCtx),
+    queryFn: () => apiRequest<{ employees: any[] }>('/api/v1/core-hr/employees?page=1&pageSize=100', apiCtx),
   });
 
   const cycles: any[] = data?.cycles ?? [];
@@ -122,8 +122,14 @@ export default function PerformancePage() {
   const activeCycle = cycles.find((c) => c.id === (selectedCycleId || data?.activeCycleId)) ?? cycles[0] ?? null;
 
   async function refreshAll() {
-    await queryClient.invalidateQueries({ queryKey: ['performance-overview'] });
-    await queryClient.invalidateQueries({ queryKey: ['payroll-adjustments'] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['performance-overview'] }),
+      queryClient.invalidateQueries({ queryKey: ['ess-performance'] }),
+      queryClient.invalidateQueries({ queryKey: ['payroll-adjustments'] }),
+      queryClient.invalidateQueries({ queryKey: ['employees'] }),
+      queryClient.invalidateQueries({ queryKey: ['esign-envelopes'] }),
+      queryClient.invalidateQueries({ queryKey: ['lifecycle-checklists'] }),
+    ]);
   }
 
   async function handleCreateCycle(e: React.FormEvent) {
@@ -324,6 +330,17 @@ export default function PerformancePage() {
       <div className="space-y-6">
         <PageHeader title="Đánh giá & KPI" description="Đang tải dữ liệu đánh giá hiệu suất..." />
         <TableSkeleton rows={5} />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Đánh giá & KPI" description="Không thể tải dữ liệu đánh giá hiệu suất." />
+        <div className="apple-card p-6 text-sm" style={{ color: 'var(--status-danger)' }}>
+          {error instanceof Error ? error.message : 'Đã xảy ra lỗi khi tải dữ liệu.'}
+        </div>
       </div>
     );
   }
@@ -981,9 +998,9 @@ export default function PerformancePage() {
               onChange={(e) => setProbEmpId(e.target.value)}
             >
               <option value="">-- Chọn nhân viên --</option>
-              {(empList?.items ?? []).map((emp: any) => (
+              {(empList?.employees ?? []).map((emp: any) => (
                 <option key={emp.id} value={emp.id}>
-                  {emp.employeeCode} — {emp.fullName || `${emp.lastName} ${emp.firstName}`} ({emp.jobTitle})
+                  {emp.employeeCode} — {emp.fullName || `${emp.lastName ?? ''} ${emp.firstName ?? ''}`.trim()} ({emp.jobTitle})
                 </option>
               ))}
             </select>

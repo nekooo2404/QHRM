@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AlertTriangle, X } from 'lucide-react';
 import { useTranslations } from 'next-intl';
@@ -33,6 +33,7 @@ export function ConfirmActionDialog({
   onConfirm,
 }: Props) {
   const t = useTranslations('common');
+  const titleId = useId();
   const [checked, setChecked] = useState(false);
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
@@ -40,11 +41,20 @@ export function ConfirmActionDialog({
   const keywordOk = !confirmKeyword || typed.trim().toUpperCase() === confirmKeyword.toUpperCase();
   const canConfirm = checked && keywordOk && !busy;
 
-  function handleClose() {
+  const handleClose = useCallback(() => {
     setChecked(false);
     setTyped('');
     onCancel();
-  }
+  }, [onCancel]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, handleClose]);
 
   async function handleProceed() {
     if (!canConfirm) return;
@@ -84,6 +94,9 @@ export function ConfirmActionDialog({
           onClick={handleClose}
         >
           <motion.div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
             className="apple-sheet w-full max-w-md rounded-2xl p-6"
             initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -99,7 +112,7 @@ export function ConfirmActionDialog({
                 >
                   <AlertTriangle className="h-5 w-5" />
                 </div>
-                <h3 className="text-base font-semibold tracking-[-0.015em]">{title}</h3>
+                <h3 id={titleId} className="text-base font-semibold tracking-[-0.015em]">{title}</h3>
               </div>
               <button
                 type="button"

@@ -23,12 +23,15 @@ export class DatabaseService implements OnModuleDestroy {
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,
     });
+    this.pool.on('error', (err) => {
+      console.error('[DatabaseService] Idle PostgreSQL client error:', err.message);
+    });
   }
 
   /**
    * Executes a callback inside a PostgreSQL transaction bound to the non-superuser
    * `qhrm_app` role with `SET LOCAL app.current_enterprise_id = $1`.
-   * PostgreSQL Row-Level Security physically enforces Enterprise isolation on all 19 tenant tables.
+   * PostgreSQL Row-Level Security physically enforces Enterprise isolation on all tenant tables.
    */
   async withTenantTx<T>(
     enterpriseId: string,
@@ -38,6 +41,7 @@ export class DatabaseService implements OnModuleDestroy {
       throw new Error('withTenantTx requires a valid enterpriseId.');
     }
     const client = await this.pool.connect();
+    let destroyClient = false;
     try {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.current_enterprise_id', $1, true)`, [enterpriseId]);
@@ -49,16 +53,24 @@ export class DatabaseService implements OnModuleDestroy {
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackErr) {
+        destroyClient = true;
+        console.error(
+          '[DatabaseService] ROLLBACK failed:',
+          rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+        );
+      }
       throw error;
     } finally {
-      client.release();
+      client.release(destroyClient);
     }
   }
 
   /**
    * Narrow platform-scope read helper for `enterprises` and SECURITY DEFINER
-   * identity lookup (`resolve_actor_identity`). All 19 RLS-protected tenant tables
+   * identity lookup (`resolve_actor_identity`). All RLS-protected tenant tables
    * return 0 rows in this scope because `app.current_enterprise_id` is unset.
    */
   async withPlatformRead<T>(fn: (db: QhrmDb, client: PoolClient) => Promise<T>): Promise<T> {
@@ -72,12 +84,15 @@ export class DatabaseService implements OnModuleDestroy {
   }
 
   async healthCheck(): Promise<boolean> {
-    const client = await this.pool.connect();
+    let client: PoolClient | null = null;
     try {
+      client = await this.pool.connect();
       await client.query('SELECT 1');
       return true;
+    } catch {
+      return false;
     } finally {
-      client.release();
+      client?.release();
     }
   }
 

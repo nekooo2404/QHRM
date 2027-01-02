@@ -567,7 +567,7 @@ export function RbacAccessTab() {
                 placeholder="VD: PAYROLL_VIEWER"
                 value={roleForm.code}
                 onChange={(e) => setRoleForm({ ...roleForm, code: e.target.value })}
-                className="apple-input"
+                className="field-input"
               />
             </label>
             <label className="block space-y-1 text-xs font-medium">
@@ -577,7 +577,7 @@ export function RbacAccessTab() {
                 placeholder="VD: Kế toán xem bảng lương"
                 value={roleForm.name}
                 onChange={(e) => setRoleForm({ ...roleForm, name: e.target.value })}
-                className="apple-input"
+                className="field-input"
               />
             </label>
           </div>
@@ -587,7 +587,7 @@ export function RbacAccessTab() {
               placeholder="Mô tả phạm vi công việc của vai trò này"
               value={roleForm.description}
               onChange={(e) => setRoleForm({ ...roleForm, description: e.target.value })}
-              className="apple-input"
+              className="field-input"
             />
           </label>
           <div className="space-y-3">
@@ -633,7 +633,7 @@ export function RbacAccessTab() {
               required
               value={assignForm.employeeId}
               onChange={(e) => setAssignForm({ ...assignForm, employeeId: e.target.value })}
-              className="apple-input"
+              className="field-input"
             >
               {data.employees.map((e) => (
                 <option key={e.id} value={e.id}>
@@ -649,7 +649,7 @@ export function RbacAccessTab() {
               required
               value={assignForm.roleId}
               onChange={(e) => setAssignForm({ ...assignForm, roleId: e.target.value })}
-              className="apple-input"
+              className="field-input"
             >
               {data.roles.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -669,7 +669,7 @@ export function RbacAccessTab() {
                   scopeType: e.target.value as typeof assignForm.scopeType,
                 })
               }
-              className="apple-input"
+              className="field-input"
             >
               <option value="LEGAL_ENTITIES">Chọn nhiều công ty thành viên</option>
               <option value="DEPARTMENT_SUBTREE">Phòng ban & toàn bộ nhóm trực thuộc</option>
@@ -706,7 +706,7 @@ export function RbacAccessTab() {
                 required
                 value={assignForm.departmentId}
                 onChange={(e) => setAssignForm({ ...assignForm, departmentId: e.target.value })}
-                className="apple-input"
+                className="field-input"
               >
                 {data.departments.map((d) => (
                   <option key={d.id} value={d.id}>
@@ -737,7 +737,7 @@ export function RbacAccessTab() {
               required
               value={delegationForm.delegatorEmployeeId}
               onChange={(e) => setDelegationForm({ ...delegationForm, delegatorEmployeeId: e.target.value })}
-              className="apple-input"
+              className="field-input"
             >
               {data.employees.map((e) => (
                 <option key={e.id} value={e.id}>
@@ -753,7 +753,7 @@ export function RbacAccessTab() {
               required
               value={delegationForm.delegateEmployeeId}
               onChange={(e) => setDelegationForm({ ...delegationForm, delegateEmployeeId: e.target.value })}
-              className="apple-input"
+              className="field-input"
             >
               {data.employees.map((e) => (
                 <option key={e.id} value={e.id}>
@@ -769,7 +769,7 @@ export function RbacAccessTab() {
               required
               value={delegationForm.departmentId}
               onChange={(e) => setDelegationForm({ ...delegationForm, departmentId: e.target.value })}
-              className="apple-input"
+              className="field-input"
             >
               {data.departments.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -787,7 +787,7 @@ export function RbacAccessTab() {
                 required
                 value={delegationForm.startsAt}
                 onChange={(e) => setDelegationForm({ ...delegationForm, startsAt: e.target.value })}
-                className="apple-input"
+                className="field-input"
               />
             </label>
             <label className="block space-y-1 text-xs font-medium">
@@ -797,7 +797,7 @@ export function RbacAccessTab() {
                 required
                 value={delegationForm.endsAt}
                 onChange={(e) => setDelegationForm({ ...delegationForm, endsAt: e.target.value })}
-                className="apple-input"
+                className="field-input"
               />
             </label>
           </div>
@@ -809,7 +809,7 @@ export function RbacAccessTab() {
               placeholder="VD: Công tác Đà Nẵng / Nghỉ phép năm"
               value={delegationForm.reason}
               onChange={(e) => setDelegationForm({ ...delegationForm, reason: e.target.value })}
-              className="apple-input"
+              className="field-input"
             />
           </label>
 

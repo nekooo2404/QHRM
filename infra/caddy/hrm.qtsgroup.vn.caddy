@@ -19,6 +19,11 @@ hrm.qtsgroup.vn {
 		}
 	}
 
+	# Block internal BFF-only secrets endpoint from public internet
+	handle /api/v1/internal/web/* {
+		respond "Forbidden" 403
+	}
+
 	# Direct NestJS API (SSO Inbound Identity Webhook, Email Bounce Webhook, API Health)
 	handle /api/v1/* {
 		reverse_proxy http://10.0.0.2:4100 {
@@ -55,7 +60,7 @@ hrm.qtsgroup.vn {
 		# Allow blob: & data: images for copy-protected server-watermarked PNG document viewer
 		Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline'; connect-src 'self' https://sso.qtsgroup.vn; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://sso.qtsgroup.vn"
 		Referrer-Policy "strict-origin-when-cross-origin"
-		Permissions-Policy "geolocation=(), microphone=(), camera=()"
+		Permissions-Policy "geolocation=(self), microphone=(), camera=()"
 		Cross-Origin-Opener-Policy "same-origin"
 		Cross-Origin-Resource-Policy "same-site"
 		-Server

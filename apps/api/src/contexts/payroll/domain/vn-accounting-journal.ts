@@ -139,6 +139,13 @@ export function buildVietnamPayrollAccountingJournal(
 
   const totalDebitVnd = lines.reduce((sum, l) => sum + l.amountVnd, 0);
   const totalCreditVnd = lines.reduce((sum, l) => sum + l.amountVnd, 0);
+  // Real double-entry check: Payroll Payable (TK 3341 / 334) must clear (Total Credit 334 === Total Debit 334)
+  const payableCreditVnd = lines
+    .filter((l) => l.creditAccount === payrollPayableAcct)
+    .reduce((sum, l) => sum + l.amountVnd, 0);
+  const payableDebitVnd = lines
+    .filter((l) => l.debitAccount === payrollPayableAcct)
+    .reduce((sum, l) => sum + l.amountVnd, 0);
 
   return {
     standard,
@@ -149,6 +156,6 @@ export function buildVietnamPayrollAccountingJournal(
     lines,
     totalDebitVnd,
     totalCreditVnd,
-    balanced: totalDebitVnd === totalCreditVnd,
+    balanced: totalDebitVnd === totalCreditVnd && payableCreditVnd === payableDebitVnd,
   };
 }

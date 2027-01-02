@@ -47,6 +47,7 @@ export interface EnqueueEmailJobPayload {
 export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
   private readonly provider: EmailProviderPort;
   private redis: IORedis | null = null;
+  private workerRedis: IORedis | null = null;
   private queue: Queue<EnqueueEmailJobPayload> | null = null;
   private worker: Worker<EnqueueEmailJobPayload> | null = null;
   private redisHealthy = false;
@@ -58,16 +59,29 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
   async onModuleInit(): Promise<void> {
     if (process.env.ENABLE_BACKGROUND_WORKERS === 'false') return;
     const redisUrl = process.env.REDIS_URL ?? 'redis://127.0.0.1:6389';
+    const isProd = process.env.NODE_ENV === 'production';
 
     try {
+      let connectedOnce = false;
       const conn = new IORedis(redisUrl, {
         maxRetriesPerRequest: null,
         connectTimeout: 2_500,
         lazyConnect: true,
-        retryStrategy: (times) => (times > 2 ? null : 500),
+        retryStrategy: (times) => {
+          if (!connectedOnce && !isProd && times > 2) return null;
+          return Math.min(times * 500, 10_000);
+        },
+      });
+      conn.on('error', (err) => {
+        this.redisHealthy = false;
+        console.error('[EmailQueueService] Redis error:', err.message);
+      });
+      conn.on('ready', () => {
+        this.redisHealthy = true;
       });
       await conn.connect();
       await conn.ping();
+      connectedOnce = true;
       this.redis = conn;
       this.redisHealthy = true;
 
@@ -80,6 +94,15 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
           removeOnFail: 1_000,
         },
       });
+      this.queue.on('error', (err) => {
+        console.error('[EmailQueueService] BullMQ Queue error:', err.message);
+      });
+
+      const workerConn = conn.duplicate({ maxRetriesPerRequest: null });
+      workerConn.on('error', (err) => {
+        console.error('[EmailQueueService] Redis worker error:', err.message);
+      });
+      this.workerRedis = workerConn;
 
       this.worker = new Worker<EnqueueEmailJobPayload>(
         'qhrm-email-dispatch',
@@ -87,11 +110,22 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
           await this.processJob(job.data, job.attemptsMade + 1);
         },
         {
-          connection: conn.duplicate({ maxRetriesPerRequest: null }) as never,
+          connection: workerConn as never,
           concurrency: 10,
         },
       );
-      console.log(`✅ BullMQ Email Worker active (Redis=${redisUrl}, provider=${this.provider.providerName})`);
+      this.worker.on('error', (err) => {
+        console.error('[EmailQueueService] BullMQ Worker error:', err.message);
+      });
+      const safeRedisHost = (() => {
+        try {
+          const u = new URL(redisUrl);
+          return `${u.protocol}//${u.host}`;
+        } catch {
+          return 'redis-configured';
+        }
+      })();
+      console.log(`✅ BullMQ Email Worker active (Redis=${safeRedisHost}, provider=${this.provider.providerName})`);
     } catch {
       this.redisHealthy = false;
       console.log(
@@ -103,6 +137,7 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
     await this.queue?.close();
+    this.workerRedis?.disconnect();
     this.redis?.disconnect();
   }
 
@@ -216,7 +251,10 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
           job.payslipId,
           job.attachmentFileName,
         );
-        if (pdf) attachments.push(pdf);
+        if (!pdf) {
+          throw new Error(`Không thể tạo tệp PDF phiếu lương cho payslipId=${job.payslipId}.`);
+        }
+        attachments.push(pdf);
       }
 
       const result = await this.provider.send({

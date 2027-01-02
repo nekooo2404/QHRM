@@ -62,7 +62,11 @@ export class Wave2LifecycleUseCases {
     @Inject(NotificationHubService) private readonly notificationHub: NotificationHubService,
   ) {}
 
-  private assertCanManageHrLifecycle(actor: RequestContextActor, action: string) {
+  private assertCanManageHrLifecycle(
+    actor: RequestContextActor,
+    action: string,
+    targetLegalEntityId?: string | null,
+  ) {
     if (
       actor.role !== 'TENANT_ADMIN' &&
       actor.role !== 'PLATFORM_ADMIN' &&
@@ -72,6 +76,19 @@ export class Wave2LifecycleUseCases {
       throw new ForbiddenException({
         code: 'FORBIDDEN_SCOPE',
         message: 'Chỉ Quản trị nhân sự hoặc Chủ doanh nghiệp mới có quyền thực hiện thao tác này.',
+        action,
+        routeTo: 'COMPANY_OWNER',
+      });
+    }
+    if (
+      targetLegalEntityId &&
+      actor.role === 'ENTITY_HR_ADMIN' &&
+      !actor.isCompanyOwner &&
+      !actor.allowedLegalEntityIds.includes(targetLegalEntityId)
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN_SCOPE',
+        message: 'Bạn không có quyền thao tác hồ sơ thuộc Pháp nhân khác.',
         action,
         routeTo: 'COMPANY_OWNER',
       });
@@ -376,7 +393,8 @@ export class Wave2LifecycleUseCases {
     const expiresAt = new Date(Date.now() + 10 * 60_000);
     const otpHash = hashOtpCode(envelopeId, otpCode);
 
-    const target = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const target = await this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      await client.query(`SELECT id FROM esign_envelopes WHERE id = $1 FOR UPDATE`, [envelopeId]);
       const [env] = await db
         .select()
         .from(esignEnvelopes)
@@ -394,7 +412,7 @@ export class Wave2LifecycleUseCases {
         .limit(1);
 
       if (env.status === 'PENDING_EMPLOYEE_OTP') {
-        if (actor.employeeId !== env.employeeId && actor.role !== 'TENANT_ADMIN' && !actor.isCompanyOwner) {
+        if (actor.employeeId !== env.employeeId) {
           throw new ForbiddenException('Chỉ đúng người lao động mới được yêu cầu mã OTP ký hợp đồng của mình.');
         }
         await db
@@ -402,9 +420,20 @@ export class Wave2LifecycleUseCases {
           .set({
             employeeOtpHash: otpHash,
             employeeOtpExpiresAt: expiresAt,
+            employeeOtpAttempts: 0,
             updatedAt: new Date(),
           })
           .where(eq(esignEnvelopes.id, env.id));
+
+        await this.actorResolver.recordAudit(
+          db,
+          actor,
+          'esign:send_otp',
+          'esign_envelopes',
+          env.id,
+          { status: env.status, role: 'EMPLOYEE' },
+          headers,
+        );
         return {
           recipientEmail: emp?.email ?? actor.email,
           recipientEmployeeId: emp?.id ?? actor.employeeId,
@@ -414,13 +443,14 @@ export class Wave2LifecycleUseCases {
       }
 
       // PENDING_EMPLOYER_OTP
-      this.assertCanManageHrLifecycle(actor, 'esign:employer_otp');
+      this.assertCanManageHrLifecycle(actor, 'esign:employer_otp', env.legalEntityId);
       await db
         .update(esignEnvelopes)
         .set({
           employerSignerEmail: actor.email.toLowerCase(),
           employerOtpHash: otpHash,
           employerOtpExpiresAt: expiresAt,
+          employerOtpAttempts: 0,
           updatedAt: new Date(),
         })
         .where(eq(esignEnvelopes.id, env.id));
@@ -431,7 +461,7 @@ export class Wave2LifecycleUseCases {
         'esign:send_otp',
         'esign_envelopes',
         env.id,
-        { status: env.status },
+        { status: env.status, role: 'EMPLOYER' },
         headers,
       );
 
@@ -443,17 +473,19 @@ export class Wave2LifecycleUseCases {
       };
     });
 
+    // Security: Send raw OTP strictly via email (skipInAppRecord prevents plaintext OTP persistence in notifications table)
     await this.notificationHub.notifyMany(
       actor.enterpriseId,
       [{ employeeId: target.recipientEmployeeId, email: target.recipientEmail }],
       {
         category: 'SYSTEM',
-        title: `Mã OTP ký điện tử: ${otpCode} — ${target.title}`,
-        body: `Mã xác thực OTP 6 số dành cho ${target.roleLabel} để ký "${target.title}" là: ${otpCode}. Mã có hiệu lực trong 10 phút.`,
+        title: `Mã xác thực ký điện tử — ${target.title}`,
+        body: `Mã xác thực OTP 6 số dành cho ${target.roleLabel} để ký "${target.title}" là: ${otpCode}. Mã có hiệu lực trong 10 phút và tự động khóa sau 5 lần nhập sai.`,
         actionUrl: '/ess',
         resourceType: 'esign_otp',
         resourceId: envelopeId,
         sendEmail: true,
+        skipInAppRecord: true,
       },
     );
 
@@ -472,7 +504,9 @@ export class Wave2LifecycleUseCases {
     const clientIp = this.extractClientIp(headers);
     const now = new Date();
 
-    const stepResult = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const stepResult = await this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      // Lock envelope row to prevent concurrent duplicate signing / S3 sealing races
+      await client.query(`SELECT id FROM esign_envelopes WHERE id = $1 FOR UPDATE`, [envelopeId]);
       const [env] = await db
         .select()
         .from(esignEnvelopes)
@@ -497,14 +531,26 @@ export class Wave2LifecycleUseCases {
       const trail = [...(env.auditTrailJson ?? [])];
 
       if (env.status === 'PENDING_EMPLOYEE_OTP') {
-        if (actor.employeeId !== env.employeeId && actor.role !== 'TENANT_ADMIN' && !actor.isCompanyOwner) {
+        if (actor.employeeId !== env.employeeId) {
           throw new ForbiddenException('Chỉ đúng nhân sự nhận văn bản mới có quyền ký bước này.');
+        }
+        if ((env.employeeOtpAttempts ?? 0) >= 5) {
+          throw new BadRequestException('Mã OTP đã bị khóa do nhập sai quá 5 lần. Vui lòng bấm "Gửi mã OTP" mới.');
         }
         if (!env.employeeOtpExpiresAt || env.employeeOtpExpiresAt.getTime() < now.getTime()) {
           throw new BadRequestException('Mã OTP đã hết hạn hoặc chưa được gửi. Vui lòng bấm "Gửi mã OTP" lại.');
         }
         if (!verifyOtpCodeHash(env.id, otpCode, env.employeeOtpHash)) {
-          throw new BadRequestException('Mã OTP không chính xác.');
+          const nextAttempts = (env.employeeOtpAttempts ?? 0) + 1;
+          await db
+            .update(esignEnvelopes)
+            .set({
+              employeeOtpAttempts: nextAttempts,
+              ...(nextAttempts >= 5 ? { employeeOtpHash: null, employeeOtpExpiresAt: null } : {}),
+              updatedAt: now,
+            })
+            .where(eq(esignEnvelopes.id, env.id));
+          return { invalidOtp: true as const, remaining: Math.max(0, 5 - nextAttempts) };
         }
 
         trail.push({
@@ -521,6 +567,7 @@ export class Wave2LifecycleUseCases {
             employeeSignedAt: now,
             employeeSignedIp: clientIp,
             employeeOtpHash: null,
+            employeeOtpAttempts: 0,
             auditTrailJson: trail,
             updatedAt: now,
           })
@@ -536,16 +583,28 @@ export class Wave2LifecycleUseCases {
           { ip: clientIp },
           headers,
         );
-        return { finalized: false as const, env: updated, emp, le };
+        return { invalidOtp: false as const, finalized: false as const, env: updated, emp, le };
       }
 
       // Final step: PENDING_EMPLOYER_OTP -> generate Vietnamese PDF + Vault KMS AES-256-GCM + RustFS S3!
-      this.assertCanManageHrLifecycle(actor, 'esign:employer_sign');
+      this.assertCanManageHrLifecycle(actor, 'esign:employer_sign', env.legalEntityId);
+      if ((env.employerOtpAttempts ?? 0) >= 5) {
+        throw new BadRequestException('Mã OTP đại diện công ty đã bị khóa do nhập sai quá 5 lần. Vui lòng gửi lại mã mới.');
+      }
       if (!env.employerOtpExpiresAt || env.employerOtpExpiresAt.getTime() < now.getTime()) {
         throw new BadRequestException('Mã OTP đại diện công ty đã hết hạn. Vui lòng gửi lại mã OTP.');
       }
       if (!verifyOtpCodeHash(env.id, otpCode, env.employerOtpHash)) {
-        throw new BadRequestException('Mã OTP không chính xác.');
+        const nextAttempts = (env.employerOtpAttempts ?? 0) + 1;
+        await db
+          .update(esignEnvelopes)
+          .set({
+            employerOtpAttempts: nextAttempts,
+            ...(nextAttempts >= 5 ? { employerOtpHash: null, employerOtpExpiresAt: null } : {}),
+            updatedAt: now,
+          })
+          .where(eq(esignEnvelopes.id, env.id));
+        return { invalidOtp: true as const, remaining: Math.max(0, 5 - nextAttempts) };
       }
 
       const { pdfBuffer, sha256Hash } = await generateSealedContractPdf({
@@ -637,8 +696,16 @@ export class Wave2LifecycleUseCases {
         headers,
       );
 
-      return { finalized: true as const, env: finalEnv, emp, le };
+      return { invalidOtp: false as const, finalized: true as const, env: finalEnv, emp, le };
     });
+
+    if (stepResult.invalidOtp) {
+      throw new BadRequestException(
+        stepResult.remaining > 0
+          ? `Mã OTP không chính xác (còn ${stepResult.remaining} lần thử).`
+          : 'Mã OTP đã bị khóa do nhập sai quá 5 lần. Vui lòng bấm "Gửi mã OTP" mới.',
+      );
+    }
 
     if (!stepResult.finalized && stepResult.env.employerSignerEmail) {
       await this.notificationHub.notifyMany(
@@ -678,6 +745,7 @@ export class Wave2LifecycleUseCases {
   // ============================================================================
 
   async listChecklists(actor: RequestContextActor) {
+    this.assertCanManageHrLifecycle(actor, 'checklist:read');
     return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const [lists, tasks, allEmps] = await Promise.all([
         db.select().from(lifecycleChecklists).orderBy(desc(lifecycleChecklists.createdAt)).limit(100),
@@ -692,7 +760,19 @@ export class Wave2LifecycleUseCases {
         tasksByList.set(t.checklistId, arr);
       }
 
-      return lists.map((c) => {
+      const scopedLists = lists.filter((c) => {
+        if (actor.legalEntityId && c.legalEntityId !== actor.legalEntityId) return false;
+        if (
+          actor.role === 'ENTITY_HR_ADMIN' &&
+          !actor.isCompanyOwner &&
+          !actor.allowedLegalEntityIds.includes(c.legalEntityId)
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      return scopedLists.map((c) => {
         const emp = empMap.get(c.employeeId);
         const listTasks = tasksByList.get(c.id) ?? [];
         const doneCount = listTasks.filter((t) => t.status === 'DONE' || t.status === 'SKIPPED').length;
@@ -798,6 +878,7 @@ export class Wave2LifecycleUseCases {
     status: ChecklistTaskStatus,
     headers?: Record<string, string | string[] | undefined>,
   ) {
+    this.assertCanManageHrLifecycle(actor, 'checklist_task:update');
     return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const [task] = await db
         .select()
@@ -805,6 +886,15 @@ export class Wave2LifecycleUseCases {
         .where(eq(lifecycleChecklistTasks.id, taskId))
         .limit(1);
       if (!task) throw new BadRequestException('Không tìm thấy đầu việc checklist.');
+
+      const [parentList] = await db
+        .select({ legalEntityId: lifecycleChecklists.legalEntityId })
+        .from(lifecycleChecklists)
+        .where(eq(lifecycleChecklists.id, task.checklistId))
+        .limit(1);
+      if (parentList) {
+        this.assertCanManageHrLifecycle(actor, 'checklist_task:update', parentList.legalEntityId);
+      }
 
       const isDone = status === 'DONE' || status === 'SKIPPED';
       const [updated] = await db
@@ -845,6 +935,7 @@ export class Wave2LifecycleUseCases {
   }
 
   async getLifecycleAlerts(actor: RequestContextActor) {
+    this.assertCanManageHrLifecycle(actor, 'lifecycle_alerts:read');
     return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const [allEmps, allContracts, allEntities] = await Promise.all([
         db.select().from(employees),
@@ -892,6 +983,20 @@ export class Wave2LifecycleUseCases {
   // ============================================================================
 
   async getExecutiveAnalytics(actor: RequestContextActor) {
+    const canViewAnalytics =
+      actor.role === 'TENANT_ADMIN' ||
+      actor.role === 'PLATFORM_ADMIN' ||
+      actor.role === 'ENTITY_HR_ADMIN' ||
+      actor.role === 'PAYROLL_ADMIN' ||
+      Boolean(actor.isCompanyOwner);
+    if (!canViewAnalytics) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN_SCOPE',
+        message: 'Chỉ Ban giám đốc, HR Admin hoặc Kế toán tiền lương mới có quyền xem phân tích quỹ lương & nhân sự điều hành.',
+        action: 'analytics:executive',
+        routeTo: 'COMPANY_OWNER',
+      });
+    }
     return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const [allEmps, allDepts, allEntities, allContracts, allRuns, openChecklists, pendingEnvelopes] =
         await Promise.all([

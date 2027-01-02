@@ -301,8 +301,18 @@ export function authorizeAction(
         : actor.departmentId
           ? [actor.departmentId]
           : [];
-    if (target.departmentId && allowedDepts.length > 0 && !allowedDepts.includes(target.departmentId)) {
-      return deny('Quản lý trực tiếp chỉ được duyệt/xem nhân sự trong phòng ban và nhóm trực thuộc.');
+    const isSelfTarget = Boolean(target.employeeId && target.employeeId === actor.employeeId);
+    if (!isSelfTarget) {
+      if (target.legalEntityId && !actor.allowedLegalEntityIds.includes(target.legalEntityId)) {
+        return deny('Quản lý trực tiếp không có quyền truy cập Pháp nhân khác.');
+      }
+      if (target.departmentId) {
+        if (allowedDepts.length === 0 || !allowedDepts.includes(target.departmentId)) {
+          return deny('Quản lý trực tiếp chỉ được duyệt/xem nhân sự trong phòng ban và nhóm trực thuộc.');
+        }
+      } else if (target.employeeId && allowedDepts.length === 0) {
+        return deny('Tài khoản Quản lý chưa được gán phòng ban phụ trách.');
+      }
     }
     return { allowed: true };
   }

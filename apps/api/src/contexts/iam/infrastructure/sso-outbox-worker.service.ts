@@ -16,6 +16,7 @@ import { SSO_INTEGRATION_PORT, type SsoIntegrationPort } from '../application/ss
 export class SsoOutboxWorkerService implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private running = false;
+  private activeSweepPromise: Promise<number> | null = null;
 
   constructor(
     @Inject(DatabaseService) private readonly dbService: DatabaseService,
@@ -26,15 +27,19 @@ export class SsoOutboxWorkerService implements OnModuleInit, OnModuleDestroy {
   onModuleInit(): void {
     if (process.env.ENABLE_BACKGROUND_WORKERS === 'false') return;
     this.timer = setInterval(() => {
-      this.sweepAllEnterprises().catch((err) => {
+      this.activeSweepPromise = this.sweepAllEnterprises().catch((err) => {
         console.error('SSO Outbox Worker sweep error:', err);
+        return 0;
       });
     }, 15_000);
     this.timer.unref();
   }
 
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
+    if (this.activeSweepPromise) {
+      await this.activeSweepPromise.catch(() => 0);
+    }
   }
 
   async sweepAllEnterprises(): Promise<number> {
@@ -48,7 +53,14 @@ export class SsoOutboxWorkerService implements OnModuleInit, OnModuleDestroy {
       );
 
       for (const ent of ents) {
-        processed += await this.sweepEnterprise(ent.id);
+        try {
+          processed += await this.sweepEnterprise(ent.id);
+        } catch (err) {
+          console.error(
+            `[SsoOutboxWorker] Failed sweeping enterprise=${ent.id}:`,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
       }
     } finally {
       this.running = false;
@@ -58,18 +70,37 @@ export class SsoOutboxWorkerService implements OnModuleInit, OnModuleDestroy {
 
   async sweepEnterprise(enterpriseId: string): Promise<number> {
     const now = new Date();
-    const dueEvents = await this.dbService.withTenantTx(enterpriseId, async (db) =>
-      db
-        .select()
-        .from(ssoOutboxEvents)
-        .where(
-          and(
-            inArray(ssoOutboxEvents.status, ['PENDING', 'RETRYING']),
-            or(isNull(ssoOutboxEvents.nextRetryAt), lte(ssoOutboxEvents.nextRetryAt, now)),
-          ),
-        )
-        .limit(20),
-    );
+    const dueEvents = await this.dbService.withTenantTx(enterpriseId, async (_db, client) => {
+      // Atomic claim with FOR UPDATE SKIP LOCKED prevents multi-replica duplicate sends
+      const claimed = await client.query<{
+        id: string;
+        operation_id: string;
+        attempts: number;
+        payload_json: HrmIdentityEventPayload;
+      }>(
+        `WITH batch AS (
+           SELECT id
+           FROM sso_outbox_events
+           WHERE status IN ('PENDING', 'RETRYING')
+             AND (next_retry_at IS NULL OR next_retry_at <= $1)
+           ORDER BY created_at ASC, source_version ASC
+           LIMIT 20
+           FOR UPDATE SKIP LOCKED
+         )
+         UPDATE sso_outbox_events e
+         SET status = 'PROCESSING'
+         FROM batch
+         WHERE e.id = batch.id
+         RETURNING e.id, e.operation_id, e.attempts, e.payload_json`,
+        [now],
+      );
+      return claimed.rows.map((r) => ({
+        id: r.id,
+        operationId: r.operation_id,
+        attempts: r.attempts,
+        payloadJson: r.payload_json,
+      }));
+    });
 
     if (dueEvents.length === 0) return 0;
     const hmacSecret = await this.vaultKms.getEnterpriseHmacSecret(enterpriseId);

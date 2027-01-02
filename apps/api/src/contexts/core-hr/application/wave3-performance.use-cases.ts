@@ -26,6 +26,7 @@ import {
   lifecycleChecklists,
   lifecycleChecklistTasks,
   payrollAdjustments,
+  payrollRuns,
   probationReviews,
 } from '../../../infrastructure/db/schema';
 import { NotificationHubService } from '../../../infrastructure/notifications/notification-hub.service';
@@ -79,7 +80,50 @@ export class Wave3PerformanceUseCases {
     }
   }
 
-  private assertCanSyncPayroll(actor: RequestContextActor, action: string) {
+  private assertCanManageTargetEmployee(
+    actor: RequestContextActor,
+    target: { employeeId: string; legalEntityId: string; departmentId: string | null },
+    action: string,
+  ) {
+    this.assertCanManagePerformance(actor, action);
+    if (actor.employeeId && actor.employeeId === target.employeeId && !actor.isCompanyOwner) {
+      throw new ForbiddenException('Không thể tự chấm điểm, chốt thưởng hoặc phê duyệt thử việc cho chính mình.');
+    }
+    if (
+      actor.role === 'TENANT_ADMIN' ||
+      actor.role === 'PLATFORM_ADMIN' ||
+      actor.isCompanyOwner
+    ) {
+      return;
+    }
+    if (actor.role === 'ENTITY_HR_ADMIN' || actor.role === 'PAYROLL_ADMIN') {
+      if (!actor.allowedLegalEntityIds.includes(target.legalEntityId)) {
+        throw new ForbiddenException('Bạn không có quyền đánh giá/duyệt nhân sự thuộc Pháp nhân khác.');
+      }
+      return;
+    }
+    if (actor.role === 'LINE_MANAGER') {
+      const allowedDepts =
+        actor.allowedDepartmentIds && actor.allowedDepartmentIds.length > 0
+          ? actor.allowedDepartmentIds
+          : actor.departmentId
+            ? [actor.departmentId]
+            : [];
+      if (
+        !actor.allowedLegalEntityIds.includes(target.legalEntityId) ||
+        !target.departmentId ||
+        !allowedDepts.includes(target.departmentId)
+      ) {
+        throw new ForbiddenException('Quản lý trực tiếp chỉ được đánh giá nhân sự trong phòng ban trực thuộc mình.');
+      }
+    }
+  }
+
+  private assertCanSyncPayroll(
+    actor: RequestContextActor,
+    action: string,
+    targetLegalEntityId?: string | null,
+  ) {
     if (!this.isHrOrExecutive(actor)) {
       throw new ForbiddenException({
         code: 'FORBIDDEN_SCOPE',
@@ -87,6 +131,15 @@ export class Wave3PerformanceUseCases {
         action,
         routeTo: 'COMPANY_OWNER',
       });
+    }
+    if (
+      targetLegalEntityId &&
+      !actor.isCompanyOwner &&
+      actor.role !== 'TENANT_ADMIN' &&
+      actor.role !== 'PLATFORM_ADMIN' &&
+      !actor.allowedLegalEntityIds.includes(targetLegalEntityId)
+    ) {
+      throw new ForbiddenException('Bạn không có quyền đẩy thưởng sang bảng lương của Pháp nhân khác.');
     }
   }
 
@@ -131,15 +184,32 @@ export class Wave3PerformanceUseCases {
         if (legalEntityId && legalEntityId !== 'ALL' && leId !== legalEntityId) {
           return false;
         }
-        if (this.isHrOrExecutive(actor)) return true;
+        if (actor.role === 'TENANT_ADMIN' || actor.role === 'PLATFORM_ADMIN' || actor.isCompanyOwner) {
+          return true;
+        }
         if (actor.employeeId && empId === actor.employeeId) return true;
+        if (actor.role === 'ENTITY_HR_ADMIN' || actor.role === 'PAYROLL_ADMIN') {
+          return actor.allowedLegalEntityIds.includes(leId);
+        }
         if (actor.role === 'LINE_MANAGER') {
           const emp = empById.get(empId);
-          return Boolean(emp && emp.departmentId && actor.departmentId && emp.departmentId === actor.departmentId);
+          const allowedDepts =
+            actor.allowedDepartmentIds && actor.allowedDepartmentIds.length > 0
+              ? actor.allowedDepartmentIds
+              : actor.departmentId
+                ? [actor.departmentId]
+                : [];
+          return Boolean(
+            emp &&
+              actor.allowedLegalEntityIds.includes(leId) &&
+              emp.departmentId &&
+              allowedDepts.includes(emp.departmentId),
+          );
         }
-        if (scope === 'LEGAL_ENTITY' && actor.legalEntityId && actor.legalEntityId === leId) return true;
+        if (scope === 'LEGAL_ENTITY' && actor.allowedLegalEntityIds.includes(leId)) return true;
         return false;
       };
+      const canViewCompensation = this.isHrOrExecutive(actor);
 
       const visibleEvals = allEvalRows.filter((ev) => canSeeEmployee(ev.employeeId, ev.legalEntityId));
 
@@ -188,7 +258,10 @@ export class Wave3PerformanceUseCases {
             jobTitle: emp?.jobTitle ?? '',
             departmentName: emp?.departmentId ? deptById.get(emp.departmentId)?.name ?? '' : '',
             legalEntityName: entityById.get(ev.legalEntityId)?.name ?? '',
-            baseSalaryVnd: Number(contract?.baseSalaryVnd ?? 0),
+            baseSalaryVnd:
+              canViewCompensation || ev.employeeId === actor.employeeId
+                ? Number(contract?.baseSalaryVnd ?? 0)
+                : 0,
             status: ev.status,
             selfScore: ev.selfScore !== null ? Number(ev.selfScore) : null,
             managerScore: ev.managerScore !== null ? Number(ev.managerScore) : null,
@@ -235,8 +308,14 @@ export class Wave3PerformanceUseCases {
             jobTitle: emp?.jobTitle ?? '',
             departmentName: emp?.departmentId ? deptById.get(emp.departmentId)?.name ?? '' : '',
             legalEntityName: entityById.get(pr.legalEntityId)?.name ?? '',
-            currentBaseSalaryVnd: Number(contract?.baseSalaryVnd ?? 0),
-            currentInsuranceSalaryVnd: Number(contract?.insuranceSalaryVnd ?? 0),
+            currentBaseSalaryVnd:
+              canViewCompensation || pr.employeeId === actor.employeeId
+                ? Number(contract?.baseSalaryVnd ?? 0)
+                : 0,
+            currentInsuranceSalaryVnd:
+              canViewCompensation || pr.employeeId === actor.employeeId
+                ? Number(contract?.insuranceSalaryVnd ?? 0)
+                : 0,
             probationStartDate: pr.probationStartDate,
             probationEndDate: pr.probationEndDate,
             status: pr.status,
@@ -608,7 +687,8 @@ export class Wave3PerformanceUseCases {
   ) {
     this.assertCanManagePerformance(actor, 'kpi_evaluation:manager_review');
 
-    const result = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const result = await this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      await client.query(`SELECT id FROM kpi_evaluations WHERE id = $1 FOR UPDATE`, [evaluationId]);
       const [ev] = await db
         .select()
         .from(kpiEvaluations)
@@ -634,6 +714,15 @@ export class Wave3PerformanceUseCases {
           .where(eq(kpiEvaluationItems.evaluationId, ev.id)),
       ]);
       if (!cycle || !emp) throw new BadRequestException('Thiếu dữ liệu kỳ đánh giá hoặc nhân viên.');
+
+      this.assertCanManageTargetEmployee(
+        actor,
+        { employeeId: emp.id, legalEntityId: emp.legalEntityId, departmentId: emp.departmentId },
+        'kpi_evaluation:manager_review',
+      );
+      if (body.approvedBonusVnd !== undefined && !this.isHrOrExecutive(actor)) {
+        throw new ForbiddenException('Chỉ HR Admin, Kế toán lương hoặc Chủ doanh nghiệp mới được điều chỉnh số tiền thưởng KPI.');
+      }
 
       const inputById = new Map(body.items.map((i) => [i.id, i]));
       const scoredItems: Array<{ weightPct: number; managerScore: number }> = [];
@@ -728,13 +817,16 @@ export class Wave3PerformanceUseCases {
   ) {
     this.assertCanSyncPayroll(actor, 'kpi_evaluation:sync_payroll');
 
-    const synced = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const synced = await this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      // Lock evaluation row FOR UPDATE to prevent concurrent double bonus payout
+      await client.query(`SELECT id FROM kpi_evaluations WHERE id = $1 FOR UPDATE`, [evaluationId]);
       const [ev] = await db
         .select()
         .from(kpiEvaluations)
         .where(eq(kpiEvaluations.id, evaluationId))
         .limit(1);
       if (!ev) throw new BadRequestException('Không tìm thấy phiếu đánh giá KPI.');
+      this.assertCanSyncPayroll(actor, 'kpi_evaluation:sync_payroll', ev.legalEntityId);
       if (ev.status !== 'FINALIZED') {
         throw new BadRequestException('Chỉ được đẩy thưởng sang bảng lương khi phiếu KPI đã chốt (FINALIZED).');
       }
@@ -756,6 +848,24 @@ export class Wave3PerformanceUseCases {
 
       const periodYear = body.periodYear ?? cycle.payoutPeriodYear;
       const periodMonth = body.periodMonth ?? cycle.payoutPeriodMonth;
+
+      const [lockedRun] = await db
+        .select({ id: payrollRuns.id })
+        .from(payrollRuns)
+        .where(
+          and(
+            eq(payrollRuns.legalEntityId, ev.legalEntityId),
+            eq(payrollRuns.periodYear, periodYear),
+            eq(payrollRuns.periodMonth, periodMonth),
+            eq(payrollRuns.status, 'LOCKED'),
+          ),
+        )
+        .limit(1);
+      if (lockedRun) {
+        throw new BadRequestException(
+          `Bảng lương T${periodMonth}/${periodYear} đã CHỐT (LOCKED). Vui lòng đẩy thưởng KPI sang kỳ lương tiếp theo.`,
+        );
+      }
 
       const [adj] = await db
         .insert(payrollAdjustments)
@@ -828,17 +938,43 @@ export class Wave3PerformanceUseCases {
   ) {
     this.assertCanSyncPayroll(actor, 'kpi_cycle:sync_all_payroll');
 
-    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
       const [cycle] = await db.select().from(kpiCycles).where(eq(kpiCycles.id, cycleId)).limit(1);
       if (!cycle) throw new BadRequestException('Không tìm thấy kỳ đánh giá KPI.');
+
+      // Lock all eligible evaluations in this cycle FOR UPDATE to guarantee atomic idempotent batch sync
+      await client.query(
+        `SELECT id FROM kpi_evaluations WHERE cycle_id = $1 AND status = 'FINALIZED' AND payroll_adjustment_id IS NULL FOR UPDATE`,
+        [cycle.id],
+      );
 
       const evals = await db
         .select()
         .from(kpiEvaluations)
         .where(eq(kpiEvaluations.cycleId, cycle.id));
 
+      const lockedRuns = await db
+        .select({ legalEntityId: payrollRuns.legalEntityId })
+        .from(payrollRuns)
+        .where(
+          and(
+            eq(payrollRuns.periodYear, cycle.payoutPeriodYear),
+            eq(payrollRuns.periodMonth, cycle.payoutPeriodMonth),
+            eq(payrollRuns.status, 'LOCKED'),
+          ),
+        );
+      const lockedEntityIds = new Set(lockedRuns.map((r) => r.legalEntityId));
+
+      const isEnterpriseWide =
+        actor.isCompanyOwner || actor.role === 'TENANT_ADMIN' || actor.role === 'PLATFORM_ADMIN';
+
       const eligible = evals.filter(
-        (ev) => ev.status === 'FINALIZED' && !ev.payrollAdjustmentId && Number(ev.approvedBonusVnd) > 0,
+        (ev) =>
+          ev.status === 'FINALIZED' &&
+          !ev.payrollAdjustmentId &&
+          Number(ev.approvedBonusVnd) > 0 &&
+          !lockedEntityIds.has(ev.legalEntityId) &&
+          (isEnterpriseWide || actor.allowedLegalEntityIds.includes(ev.legalEntityId)),
       );
 
       let totalAmountVnd = 0;
@@ -910,6 +1046,25 @@ export class Wave3PerformanceUseCases {
         .where(eq(employees.id, body.employeeId))
         .limit(1);
       if (!emp) throw new BadRequestException('Không tìm thấy nhân viên.');
+      this.assertCanManageTargetEmployee(
+        actor,
+        { employeeId: emp.id, legalEntityId: emp.legalEntityId, departmentId: emp.departmentId },
+        'probation_review:create',
+      );
+
+      const [existingOpen] = await db
+        .select({ id: probationReviews.id })
+        .from(probationReviews)
+        .where(and(eq(probationReviews.employeeId, emp.id), eq(probationReviews.status, 'PENDING_SELF')))
+        .limit(1);
+      const [existingMgr] = await db
+        .select({ id: probationReviews.id })
+        .from(probationReviews)
+        .where(and(eq(probationReviews.employeeId, emp.id), eq(probationReviews.status, 'PENDING_MANAGER')))
+        .limit(1);
+      if (existingOpen || existingMgr) {
+        throw new BadRequestException('Nhân viên này đang có phiếu đánh giá thử việc chưa hoàn tất.');
+      }
 
       const [latestContract] = await db
         .select()
@@ -1050,7 +1205,8 @@ export class Wave3PerformanceUseCases {
   ) {
     this.assertCanManagePerformance(actor, 'probation_review:decide');
 
-    const outcome = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const outcome = await this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      await client.query(`SELECT id FROM probation_reviews WHERE id = $1 FOR UPDATE`, [reviewId]);
       const [review] = await db
         .select()
         .from(probationReviews)
@@ -1063,6 +1219,17 @@ export class Wave3PerformanceUseCases {
 
       const [emp] = await db.select().from(employees).where(eq(employees.id, review.employeeId)).limit(1);
       if (!emp) throw new BadRequestException('Không tìm thấy nhân viên.');
+
+      this.assertCanManageTargetEmployee(
+        actor,
+        { employeeId: emp.id, legalEntityId: emp.legalEntityId, departmentId: emp.departmentId },
+        'probation_review:decide',
+      );
+      if ((body.autoRenewContract || body.autoIssueEsignContract) && !this.isHrOrExecutive(actor)) {
+        throw new ForbiddenException(
+          'Chỉ HR Admin hoặc Chủ doanh nghiệp mới có quyền tự động chuyển Hợp đồng chính thức và phát hành e-Sign.',
+        );
+      }
 
       const [[le], [dept], [currentContract]] = await Promise.all([
         db.select().from(legalEntities).where(eq(legalEntities.id, review.legalEntityId)).limit(1),
@@ -1112,7 +1279,7 @@ export class Wave3PerformanceUseCases {
             .where(eq(employmentContracts.id, currentContract.id));
         }
 
-        const contractNumber = `HDLD-${emp.employeeCode}-${dates.startDate.slice(0, 7).replace('-', '')}`;
+        const contractNumber = `HDLD-${emp.employeeCode}-${dates.startDate.replace(/-/g, '')}-${review.id.slice(0, 4).toUpperCase()}`;
         const [newContract] = await db
           .insert(employmentContracts)
           .values({

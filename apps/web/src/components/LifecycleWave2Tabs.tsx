@@ -58,7 +58,7 @@ export function EsignContractsTab({ employees }: { employees: any[] }) {
   });
 
   const { data: envelopes = [] } = useQuery({
-    queryKey: ['esign-envelopes', apiCtx.actorEmail],
+    queryKey: ['esign-envelopes', apiCtx.actorEmail, apiCtx.legalEntityId],
     queryFn: () => apiRequest<any[]>('/api/v1/core-hr/esign-envelopes', apiCtx),
   });
 
@@ -387,12 +387,12 @@ export function LifecycleChecklistsTab({ employees }: { employees: any[] }) {
   });
 
   const { data: checklists = [] } = useQuery({
-    queryKey: ['lifecycle-checklists', apiCtx.actorEmail],
+    queryKey: ['lifecycle-checklists', apiCtx.actorEmail, apiCtx.legalEntityId],
     queryFn: () => apiRequest<any[]>('/api/v1/core-hr/checklists', apiCtx),
   });
 
   const { data: alertsData } = useQuery({
-    queryKey: ['lifecycle-alerts', apiCtx.actorEmail],
+    queryKey: ['lifecycle-alerts', apiCtx.actorEmail, apiCtx.legalEntityId],
     queryFn: () => apiRequest<{ alerts: any[] }>('/api/v1/core-hr/lifecycle-alerts', apiCtx),
   });
 

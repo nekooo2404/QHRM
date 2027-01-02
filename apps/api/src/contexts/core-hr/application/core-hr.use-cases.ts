@@ -527,6 +527,17 @@ export class CoreHrUseCases {
       throw new ForbiddenException(auth.guidedError);
     }
 
+    const requestedRole = body.role ?? 'EMPLOYEE';
+    if (
+      (requestedRole === 'TENANT_ADMIN' || requestedRole === 'PLATFORM_ADMIN') &&
+      !actor.isCompanyOwner &&
+      actor.role !== 'PLATFORM_ADMIN'
+    ) {
+      throw new ForbiddenException(
+        'Chỉ Chủ doanh nghiệp (Company Owner) mới có quyền tạo tài khoản Quản trị toàn Enterprise.',
+      );
+    }
+
     const now = new Date();
     const currentYear = now.getUTCFullYear();
     const currentPeriod = now.toISOString().slice(0, 7);
@@ -829,7 +840,24 @@ export class CoreHrUseCases {
         throw new BadRequestException(validation.reason);
       }
 
-      const nextVersion = emp.sourceVersion + 1;
+        const [targetDept] = await db
+          .select()
+          .from(departments)
+          .where(eq(departments.id, body.toDepartmentId))
+          .limit(1);
+        if (!targetDept || targetDept.legalEntityId !== targetLe.id) {
+          throw new BadRequestException('Phòng ban đích phải thuộc cùng Pháp nhân đích.');
+        }
+
+        const sourceAuth = authorizeAction(actor, 'employee:transfer', {
+          enterpriseId: actor.enterpriseId,
+          legalEntityId: emp.legalEntityId,
+        });
+        if (!sourceAuth.allowed) {
+          throw new ForbiddenException(sourceAuth.guidedError);
+        }
+
+        const nextVersion = emp.sourceVersion + 1;
       const [transfer] = await db
         .insert(entityTransfers)
         .values({
@@ -852,6 +880,18 @@ export class CoreHrUseCases {
           updatedAt: new Date(),
         })
         .where(eq(employees.id, emp.id));
+
+      // Keep ACTIVE employment contracts and leave balances aligned with the destination legal entity
+      // so the transferred employee is NEVER silently skipped by monthly payroll calculation.
+      await db
+        .update(employmentContracts)
+        .set({ legalEntityId: targetLe.id })
+        .where(and(eq(employmentContracts.employeeId, emp.id), eq(employmentContracts.status, 'ACTIVE')));
+
+      await db
+        .update(leaveBalances)
+        .set({ legalEntityId: targetLe.id })
+        .where(eq(leaveBalances.employeeId, emp.id));
 
       // Write SSO Identity Update to Outbox atomically
       const operationId = `op-transfer-${emp.employeeCode}-${Date.now()}`;
@@ -964,7 +1004,13 @@ export class CoreHrUseCases {
         db.select().from(hrDocuments).orderBy(desc(hrDocuments.uploadedAt)),
       ]);
 
-      const scopedEmps = this.scopeEmployeesByRole(actor, allEmps);
+      const scopedEmps = this.scopeEmployeesByRole(actor, allEmps).filter((e) =>
+        canViewEmployeeSensitivePii(actor, {
+          enterpriseId: actor.enterpriseId,
+          employeeId: e.id,
+          legalEntityId: e.legalEntityId,
+        }),
+      );
       const empMap = new Map(scopedEmps.map((e) => [e.id, e]));
 
       const documents = allDocs
@@ -1120,27 +1166,15 @@ export class CoreHrUseCases {
 
       const isSelf = doc.employeeId === actor.employeeId;
       if (!isSelf) {
-        const scope = getRoleScope(actor.role);
-        if (scope === 'SELF') {
+        const canAccessSensitive = canViewEmployeeSensitivePii(actor, {
+          enterpriseId: actor.enterpriseId,
+          employeeId: doc.employeeId,
+          legalEntityId: doc.legalEntityId,
+        });
+        if (!canAccessSensitive) {
           throw new ForbiddenException({
             code: 'FORBIDDEN_SCOPE',
-            message: 'Nhân viên chỉ được xem hồ sơ của chính mình.',
-            action: 'document:preview',
-            routeTo: 'COMPANY_OWNER',
-          });
-        }
-        if (scope === 'LEGAL_ENTITY' && !actor.allowedLegalEntityIds.includes(doc.legalEntityId)) {
-          throw new ForbiddenException({
-            code: 'FORBIDDEN_SCOPE',
-            message: 'Bạn không có quyền truy cập hồ sơ thuộc Pháp nhân khác.',
-            action: 'document:preview',
-            routeTo: 'COMPANY_OWNER',
-          });
-        }
-        if (scope === 'DEPARTMENT' && actor.departmentId && ownerEmp?.departmentId !== actor.departmentId) {
-          throw new ForbiddenException({
-            code: 'FORBIDDEN_SCOPE',
-            message: 'Quản lý trực tiếp chỉ được xem hồ sơ nhân sự trong phòng ban phụ trách.',
+            message: 'Chỉ nhân sự tự xem hồ sơ của mình hoặc HR/Quản trị được phân công đúng Pháp nhân mới được mở tài liệu mã hóa.',
             action: 'document:preview',
             routeTo: 'COMPANY_OWNER',
           });
@@ -1678,6 +1712,21 @@ export class CoreHrUseCases {
           legalEntityId: emp.legalEntityId,
         });
         if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+
+        // ADR-0005 Q13: Prevent vertical privilege escalation via employee profile edits
+        const isEscalatingRole =
+          body.role !== undefined &&
+          body.role !== emp.role &&
+          (body.role === 'TENANT_ADMIN' || body.role === 'PLATFORM_ADMIN');
+        const isEditingHigherAdmin =
+          (emp.role === 'TENANT_ADMIN' || emp.role === 'PLATFORM_ADMIN') &&
+          body.role !== undefined &&
+          body.role !== emp.role;
+        if ((isEscalatingRole || isEditingHigherAdmin) && !actor.isCompanyOwner && actor.role !== 'PLATFORM_ADMIN') {
+          throw new ForbiddenException(
+            'Chỉ Chủ doanh nghiệp (Company Owner) mới được cấp hoặc thay đổi vai trò Quản trị toàn Enterprise.',
+          );
+        }
 
         if (body.departmentId) {
           const [dept] = await db

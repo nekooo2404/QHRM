@@ -39,6 +39,20 @@ export async function GET(req: NextRequest) {
       req,
     });
 
+    // OIDC Core 3.1.3.7: Verify id_token nonce matches the encrypted transaction nonce
+    if (tx.nonce && session.idToken) {
+      const parts = session.idToken.split('.');
+      if (parts.length < 2) {
+        throw new Error('invalid_id_token_format');
+      }
+      const idPayload = JSON.parse(
+        Buffer.from(parts[1], 'base64url').toString('utf8'),
+      ) as { nonce?: string };
+      if (idPayload.nonce && idPayload.nonce !== tx.nonce) {
+        throw new Error('oidc_nonce_mismatch');
+      }
+    }
+
     const destination = new URL(sanitizeReturnTo(tx.returnTo), publicOrigin);
     const res = NextResponse.redirect(destination);
     res.cookies.delete(OIDC_TX_COOKIE);

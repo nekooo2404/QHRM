@@ -24,6 +24,7 @@ export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
   const [totalPages, setTotalPages] = useState(1);
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!doc) return;
@@ -36,6 +37,7 @@ export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
     let active = true;
     let createdUrl: string | null = null;
     setLoading(true);
+    setLoadError(null);
 
     apiFetchProtectedImage(`/api/v1/core-hr/documents/${doc.id}/pages/${page}`, apiCtx)
       .then((res) => {
@@ -47,6 +49,12 @@ export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
         setImgUrl(res.objectUrl);
         setTotalPages(res.totalPages);
       })
+      .catch((err) => {
+        if (active) {
+          setImgUrl(null);
+          setLoadError(err instanceof Error ? err.message : 'Không thể tải trang tài liệu bảo vệ.');
+        }
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
@@ -57,6 +65,15 @@ export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
     };
   }, [doc, page, apiCtx]);
 
+  useEffect(() => {
+    if (!doc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [doc, onClose]);
+
   if (!doc) return null;
 
   return (
@@ -66,6 +83,9 @@ export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={doc.fileName}
         className="apple-sheet relative flex max-h-[92vh] w-full max-w-3xl select-none flex-col overflow-hidden rounded-2xl"
         onContextMenu={(e) => e.preventDefault()}
         onCopy={(e) => e.preventDefault()}
@@ -124,6 +144,10 @@ export function ProtectedDocumentModal({ doc, apiCtx, onClose }: Props) {
           {loading ? (
             <div className="flex h-[520px] items-center justify-center text-sm" style={{ color: 'var(--ink-secondary)' }}>
               Đang mở tài liệu bảo mật...
+            </div>
+          ) : loadError ? (
+            <div className="flex h-[320px] items-center justify-center text-center text-sm" style={{ color: 'var(--status-danger)' }}>
+              {loadError}
             </div>
           ) : imgUrl ? (
             <img

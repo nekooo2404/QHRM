@@ -1,6 +1,6 @@
 'use client';
 
-import type { ComponentType } from 'react';
+import { useRef, type ComponentType } from 'react';
 
 export interface SegmentedTabItem<T extends string> {
   id: T;
@@ -28,13 +28,19 @@ export function SegmentedTabs<T extends string>({
   onChange,
   ariaLabel,
 }: SegmentedTabsProps<T>) {
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
   function handleKeyDown(e: React.KeyboardEvent, idx: number) {
     if (e.key === 'ArrowRight') {
       e.preventDefault();
-      onChange(items[(idx + 1) % items.length].id);
+      const nextIdx = (idx + 1) % items.length;
+      onChange(items[nextIdx].id);
+      tabRefs.current[nextIdx]?.focus();
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      onChange(items[(idx - 1 + items.length) % items.length].id);
+      const prevIdx = (idx - 1 + items.length) % items.length;
+      onChange(items[prevIdx].id);
+      tabRefs.current[prevIdx]?.focus();
     }
   }
 
@@ -58,6 +64,9 @@ export function SegmentedTabs<T extends string>({
         return (
           <button
             key={item.id}
+            ref={(el) => {
+              tabRefs.current[idx] = el;
+            }}
             role="tab"
             type="button"
             aria-selected={active}

@@ -4,6 +4,7 @@ import {
   NetToGrossStrategy,
   calculateAnnualPitSettlement,
   calculateGrossToNetPayslip,
+  calculateNetToGrossPayslip,
   calculateThirteenthMonthBonus,
   convertNetAssessableToTaxableIncome,
   transitionPayrollRunStatus,
@@ -207,5 +208,35 @@ describe('Vietnam Payroll Engine — Gross-to-Net & Immutable Payroll Run', () =
     expect(res.pitVnd).toBe(1_035_000);
     expect(res.deductionAdjustmentVnd).toBe(2_000_000);
     expect(res.netPayVnd).toBe(20_865_000);
+  });
+
+  it('preserves overtime pay on top of solved NET_TO_GROSS base salary and clamps negative netPayVnd to 0', () => {
+    const baseNetInput = {
+      baseSalaryVnd: 20_000_000,
+      insuranceSalaryVnd: 20_000_000,
+      taxableAllowanceVnd: 0,
+      nonTaxableAllowanceVnd: 0,
+      standardWorkDays: 22,
+      workedDays: 22,
+      paidLeaveDays: 0,
+      otWeekdayHours: 0,
+      otWeekendHours: 0,
+      otHolidayHours: 0,
+      otNightHours: 0,
+      dependentsCount: 0,
+    };
+    const withoutOt = calculateNetToGrossPayslip(baseNetInput, DEFAULT_VN_2025_POLICY);
+    const withWeekendOt = calculateNetToGrossPayslip(
+      { ...baseNetInput, otWeekendHours: 8 },
+      DEFAULT_VN_2025_POLICY,
+    );
+    expect(withWeekendOt.overtimePayVnd).toBeGreaterThan(0);
+    expect(withWeekendOt.netPayVnd).toBeGreaterThan(withoutOt.netPayVnd + 1_000_000);
+
+    const overDeducted = calculateGrossToNetPayslip(
+      { ...baseNetInput, deductionAdjustmentVnd: 99_000_000 },
+      DEFAULT_VN_2025_POLICY,
+    );
+    expect(overDeducted.netPayVnd).toBe(0);
   });
 });

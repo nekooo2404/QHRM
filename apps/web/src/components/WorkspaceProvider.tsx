@@ -6,11 +6,12 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { NextIntlClientProvider } from 'next-intl';
 import { Toaster, toast } from 'sonner';
 import type {
@@ -104,12 +105,21 @@ function WorkspaceStateBridge({ children }: { children: ReactNode }) {
 
   const authMode: 'oidc' | 'local' = sessionState?.authMode ?? 'oidc';
   const authenticated = sessionState?.authenticated ?? false;
+  const queryClient = useQueryClient();
+  const darkReadyRef = useRef(false);
 
   useEffect(() => {
     const savedLocale = window.localStorage.getItem('qhrm_locale');
-    if (savedLocale === 'en' || savedLocale === 'vi') setLocaleState(savedLocale);
+    if (savedLocale === 'en' || savedLocale === 'vi') {
+      setLocaleState(savedLocale);
+      document.documentElement.lang = savedLocale;
+    }
     const savedDark = window.localStorage.getItem('qhrm_dark');
-    if (savedDark === '1') setDark(true);
+    if (savedDark === '1') {
+      setDark(true);
+      document.documentElement.classList.add('dark');
+    }
+    darkReadyRef.current = true;
     if (authMode === 'local') {
       const savedEmail = window.localStorage.getItem('qhrm_demo_email');
       if (savedEmail) setActorEmailState(savedEmail);
@@ -117,6 +127,7 @@ function WorkspaceStateBridge({ children }: { children: ReactNode }) {
   }, [authMode]);
 
   useEffect(() => {
+    if (!darkReadyRef.current) return;
     document.documentElement.classList.toggle('dark', dark);
     window.localStorage.setItem('qhrm_dark', dark ? '1' : '0');
   }, [dark]);
@@ -149,12 +160,13 @@ function WorkspaceStateBridge({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     const res = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     const json = (await res.json().catch(() => ({}))) as { endSessionUrl?: string | null };
+    queryClient.clear();
     if (json.endSessionUrl) {
       window.location.href = json.endSessionUrl;
       return;
     }
     router.replace('/login');
-  }, [router]);
+  }, [queryClient, router]);
 
   const effectiveEmail = authMode === 'oidc' ? (sessionState?.user?.email ?? '') : actorEmail;
 

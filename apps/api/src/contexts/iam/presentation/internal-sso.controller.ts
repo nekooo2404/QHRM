@@ -96,7 +96,10 @@ export class InternalSsoController {
     const raw =
       process.env.INTERNAL_WEB_SECRET?.trim() ||
       process.env.SESSION_SECRET?.trim() ||
-      'qhrm-local-dev-internal-web-secret';
+      (process.env.NODE_ENV === 'production' ? '' : 'qhrm-local-dev-internal-web-secret');
+    if (!raw) {
+      throw new UnauthorizedException('INTERNAL_WEB_SECRET / SESSION_SECRET is not configured.');
+    }
     return createHash('sha256').update(`qhrm-internal-web:${raw}`).digest('hex');
   }
 
@@ -282,7 +285,12 @@ export class InternalSsoController {
     const body = validateWithZod(tenantProvisionSchema, rawBody);
     const slug = body.tenantSlug.toLowerCase();
 
-    const platformHmac = process.env.SSO_HMAC_SECRET ?? 'local-dev-per-tenant-hmac-secret';
+    const platformHmac =
+      process.env.SSO_HMAC_SECRET?.trim() ||
+      (process.env.NODE_ENV === 'production' ? '' : 'local-dev-per-tenant-hmac-secret');
+    if (!platformHmac) {
+      throw new UnauthorizedException('SSO_HMAC_SECRET is not configured.');
+    }
     const canonical = `POST\n/api/v1/internal/sso/tenants/provision\n${slug}|${body.oidcClientId}`;
     this.verifyTimestampedCanonicalSignature(timestamp, signature, canonical, platformHmac);
 

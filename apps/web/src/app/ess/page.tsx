@@ -52,7 +52,7 @@ export default function EssPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  const { data: attendance, isLoading } = useQuery({
+  const { data: attendance, isLoading, error } = useQuery({
     queryKey: ['ess-attendance', apiCtx.actorEmail],
     queryFn: () => apiRequest<any>('/api/v1/attendance-leave/summary', apiCtx),
   });
@@ -61,6 +61,14 @@ export default function EssPage() {
     queryKey: ['my-payslips', apiCtx.actorEmail],
     queryFn: () => apiRequest<any[]>('/api/v1/payroll/my-payslips', apiCtx),
   });
+
+  if (error) {
+    return (
+      <div className="apple-card p-6 text-sm" style={{ color: 'var(--status-danger)' }}>
+        {error instanceof Error ? error.message : 'Không thể tải dữ liệu Không gian cá nhân.'}
+      </div>
+    );
+  }
 
   if (isLoading || !bootstrap || !attendance) return <TableSkeleton rows={5} />;
 

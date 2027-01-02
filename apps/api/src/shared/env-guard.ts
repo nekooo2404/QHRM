@@ -11,6 +11,7 @@ const FORBIDDEN_PROD_VALUES = new Set([
   'qhrm-vault-dev-token',
   'qhrm_s3_secret_change_me',
   'local-dev-per-tenant-hmac-secret',
+  'qhrm-local-dev-internal-web-secret',
   'replace-me',
   'changeme',
 ]);
@@ -36,6 +37,7 @@ export function validateRuntimeEnvironment(
 
   const requiredKeys = [
     'DATABASE_URL',
+    'REDIS_URL',
     'VAULT_ADDR',
     'VAULT_TOKEN',
     'S3_ENDPOINT',
@@ -48,6 +50,8 @@ export function validateRuntimeEnvironment(
     'SSO_OAUTH_TOKEN_URL',
     'SSO_OAUTH_CLIENT_ID',
     'SSO_OAUTH_CLIENT_SECRET',
+    'SSO_HMAC_SECRET',
+    'SESSION_SECRET',
     'EMAIL_WEBHOOK_SECRET',
     'CORS_ORIGINS',
   ];

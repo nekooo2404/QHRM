@@ -128,7 +128,14 @@ export async function verifyKeycloakOidcJwt(
 
   const resourceRoles: string[] = [];
   if (typeof payload.resource_access === 'object' && payload.resource_access !== null) {
-    for (const entry of Object.values(payload.resource_access as Record<string, { roles?: unknown }>)) {
+    const resourceMap = payload.resource_access as Record<string, { roles?: unknown }>;
+    const allowedClientKeys = new Set(
+      [config.audience, process.env.SSO_OAUTH_CLIENT_ID, process.env.SSO_OIDC_AUDIENCE, 'qts-hrm-prod', 'qhrm']
+        .filter((k): k is string => Boolean(k && k.trim()))
+        .map((k) => k.trim()),
+    );
+    for (const [clientKey, entry] of Object.entries(resourceMap)) {
+      if (!allowedClientKeys.has(clientKey)) continue;
       if (entry && Array.isArray(entry.roles)) {
         for (const role of entry.roles) {
           if (typeof role === 'string') resourceRoles.push(role);

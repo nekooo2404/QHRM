@@ -33,10 +33,16 @@ describe('Vietnam Payroll Accounting Journal TT200 / TT133 (Wave 2)', () => {
     expect(debit3341).toBe(totals.totalGrossVnd);
   });
 
-  it('maps SME accounts properly under TT133 (6422 / 334)', () => {
+  it('maps SME accounts properly under TT133 (6422 / 334) and detects unbalanced 334 payable totals', () => {
     const journal = buildVietnamPayrollAccountingJournal('TT133', totals);
     expect(journal.balanced).toBe(true);
     expect(journal.lines[0].debitAccount).toBe('6422');
     expect(journal.lines[0].creditAccount).toBe('334');
+
+    const unbalanced = buildVietnamPayrollAccountingJournal('TT200', {
+      ...totals,
+      totalNetPayVnd: totals.totalNetPayVnd - 500_000,
+    });
+    expect(unbalanced.balanced).toBe(false);
   });
 });

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import {
   BadRequestException,
   ForbiddenException,
@@ -117,6 +119,7 @@ export class NotificationHubService {
       resourceId?: string;
       sendEmail?: boolean;
       broadcastWebhooks?: boolean;
+      skipInAppRecord?: boolean;
     },
   ): Promise<void> {
     const dedup = new Map<string, { employeeId?: string | null; email: string }>();
@@ -126,16 +129,18 @@ export class NotificationHubService {
     }
     if (dedup.size === 0) return;
 
-    await this.dbService.withTenantTx(enterpriseId, async (db) => {
-      for (const r of dedup.values()) {
-        await this.createInTx(db, {
-          enterpriseId,
-          recipientEmployeeId: r.employeeId,
-          recipientEmail: r.email,
-          ...payload,
-        });
-      }
-    });
+    if (!payload.skipInAppRecord) {
+      await this.dbService.withTenantTx(enterpriseId, async (db) => {
+        for (const r of dedup.values()) {
+          await this.createInTx(db, {
+            enterpriseId,
+            recipientEmployeeId: r.employeeId,
+            recipientEmail: r.email,
+            ...payload,
+          });
+        }
+      });
+    }
 
     let broadcasted = false;
     for (const r of dedup.values()) {
@@ -281,6 +286,100 @@ export class NotificationHubService {
     });
   }
 
+  private isBlockedIpAddress(ip: string): boolean {
+    const clean = ip.trim().toLowerCase().replace(/^::ffff:/, '');
+    if (isIP(clean) === 4) {
+      const [a, b] = clean.split('.').map(Number);
+      if (
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        (a === 100 && b >= 64 && b <= 127) ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        a >= 224
+      ) {
+        return true;
+      }
+      return false;
+    }
+    if (isIP(clean) === 6) {
+      if (
+        clean === '::1' ||
+        clean === '::' ||
+        clean.startsWith('fc') ||
+        clean.startsWith('fd') ||
+        clean.startsWith('fe8') ||
+        clean.startsWith('fe9') ||
+        clean.startsWith('fea') ||
+        clean.startsWith('feb')
+      ) {
+        return true;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  private async assertSafeOutboundWebhookUrl(
+    rawUrl: string,
+    channelType: NotificationChannelType,
+  ): Promise<string> {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl.trim());
+    } catch {
+      throw new BadRequestException('URL Webhook không hợp lệ.');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new BadRequestException('Webhook URL bắt buộc sử dụng giao thức HTTPS.');
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (
+      !host ||
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      !host.includes('.')
+    ) {
+      throw new BadRequestException('Không được phép trỏ Webhook tới địa chỉ mạng nội bộ.');
+    }
+
+    if (channelType === 'SLACK' && host !== 'hooks.slack.com' && !host.endsWith('.slack.com')) {
+      throw new BadRequestException('Slack Webhook chỉ chấp nhận tên miền *.slack.com.');
+    }
+    if (
+      channelType === 'MS_TEAMS' &&
+      !host.endsWith('.webhook.office.com') &&
+      !host.endsWith('.logic.azure.com') &&
+      !host.endsWith('.api.powerplatform.com')
+    ) {
+      throw new BadRequestException('MS Teams Webhook chỉ chấp nhận tên miền *.webhook.office.com / *.logic.azure.com.');
+    }
+    if (channelType === 'ZALO_ZNS' && host !== 'business.openapi.zalo.me' && !host.endsWith('.zalo.me')) {
+      throw new BadRequestException('Zalo ZNS chỉ chấp nhận tên miền *.zalo.me.');
+    }
+
+    if (isIP(host)) {
+      if (this.isBlockedIpAddress(host)) {
+        throw new BadRequestException('Webhook IP thuộc dải mạng nội bộ bị chặn (SSRF protection).');
+      }
+      return parsed.toString();
+    }
+
+    let records: Array<{ address: string }>;
+    try {
+      records = await lookup(host, { all: true });
+    } catch {
+      throw new BadRequestException('Không thể phân giải tên miền Webhook.');
+    }
+    if (records.length === 0 || records.some((r) => this.isBlockedIpAddress(r.address))) {
+      throw new BadRequestException('Tên miền Webhook phân giải về IP nội bộ bị chặn (SSRF protection).');
+    }
+    return parsed.toString();
+  }
+
   async upsertChannelSetting(
     actor: RequestContextActor,
     channelType: NotificationChannelType,
@@ -293,6 +392,17 @@ export class NotificationHubService {
     headers?: Record<string, string | string[] | undefined>,
   ) {
     this.assertCanManageChannels(actor);
+    if (body.endpointUrl && body.endpointUrl.trim()) {
+      await this.assertSafeOutboundWebhookUrl(body.endpointUrl, channelType);
+    }
+    if (
+      channelType === 'TELEGRAM' &&
+      body.secretToken &&
+      body.secretToken.trim() &&
+      !/^\d+:[A-Za-z0-9_-]{20,}$/.test(body.secretToken.trim())
+    ) {
+      throw new BadRequestException('Telegram Bot Token không đúng định dạng chuẩn.');
+    }
     return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const [existing] = await db
         .select()
@@ -471,6 +581,9 @@ export class NotificationHubService {
       if (!botToken || !chatId) {
         throw new BadRequestException('Telegram cần nhập Bot Token và Chat ID.');
       }
+      if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(botToken)) {
+        throw new BadRequestException('Telegram Bot Token không hợp lệ.');
+      }
       const res = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -487,7 +600,8 @@ export class NotificationHubService {
     if (cfg.channelType === 'SLACK') {
       const webhookUrl = cfg.endpointUrl?.trim() ?? '';
       if (!webhookUrl) throw new BadRequestException('Slack cần nhập Incoming Webhook URL.');
-      const res = await fetch(webhookUrl, {
+      const safeUrl = await this.assertSafeOutboundWebhookUrl(webhookUrl, 'SLACK');
+      const res = await fetch(safeUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -502,7 +616,8 @@ export class NotificationHubService {
     if (cfg.channelType === 'MS_TEAMS') {
       const webhookUrl = cfg.endpointUrl?.trim() ?? '';
       if (!webhookUrl) throw new BadRequestException('Microsoft Teams cần nhập Webhook URL.');
-      const res = await fetch(webhookUrl, {
+      const safeUrl = await this.assertSafeOutboundWebhookUrl(webhookUrl, 'MS_TEAMS');
+      const res = await fetch(safeUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -520,13 +635,14 @@ export class NotificationHubService {
 
     if (cfg.channelType === 'ZALO_ZNS') {
       const endpoint = cfg.endpointUrl?.trim() || 'https://business.openapi.zalo.me/message/template';
+      const safeUrl = await this.assertSafeOutboundWebhookUrl(endpoint, 'ZALO_ZNS');
       const accessToken = cfg.secretToken?.trim() ?? '';
       const phone = typeof config.defaultPhone === 'string' ? config.defaultPhone.trim() : '';
       const templateId = typeof config.templateId === 'string' ? config.templateId.trim() : '';
       if (!accessToken || !templateId) {
         throw new BadRequestException('Zalo ZNS cần nhập Access Token và Template ID.');
       }
-      const res = await fetch(endpoint, {
+      const res = await fetch(safeUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

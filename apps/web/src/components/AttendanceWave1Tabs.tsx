@@ -213,9 +213,10 @@ export function ShiftRosterMatrixTab({ legalEntities }: { legalEntities: any[] }
                             type="button"
                             onClick={() => void handleRemoveCell(cell.id)}
                             aria-label="Gỡ ca"
-                            className="absolute -right-1.5 -top-1.5 hidden h-4 w-4 items-center justify-center rounded-full bg-slate-800 text-white group-hover:flex"
+                            className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full opacity-75 transition-opacity hover:opacity-100 focus:opacity-100"
+                            style={{ background: 'var(--status-danger)', color: '#ffffff' }}
                           >
-                            <X className="h-2.5 w-2.5" />
+                            <X className="h-3 w-3" />
                           </button>
                         </div>
                       ) : (
@@ -378,7 +379,7 @@ export function WorkLocationsTab({ legalEntities }: { legalEntities: any[] }) {
   });
 
   const { data: locations = [] } = useQuery({
-    queryKey: ['work-locations', apiCtx.actorEmail],
+    queryKey: ['work-locations', apiCtx.actorEmail, apiCtx.legalEntityId],
     queryFn: () => apiRequest<any[]>('/api/v1/attendance-leave/work-locations', apiCtx),
   });
 

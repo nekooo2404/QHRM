@@ -82,6 +82,7 @@ describe('Next.js BFF OIDC PKCE & AES-256-GCM HttpOnly Session Security', () => 
     expect(sanitizeReturnTo('/payroll')).toBe('/payroll');
     expect(sanitizeReturnTo('https://evil.example.com')).toBe('/');
     expect(sanitizeReturnTo('//evil.example.com')).toBe('/');
+    expect(sanitizeReturnTo('/\\evil.example.com')).toBe('/');
     expect(sanitizeReturnTo('/api/auth/logout')).toBe('/');
   });
 });

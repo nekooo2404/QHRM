@@ -71,10 +71,12 @@ export class ActorResolverService {
           .from(enterprises)
           .where(eq(enterprises.slug, params.expectedTenantSlug.toLowerCase()))
           .limit(1);
-        if (matched) return matched;
+        // Strict tenant isolation: never fall back to an arbitrary enterprise when tenantSlug is specified
+        return matched ?? null;
       }
-      const [first] = await db.select().from(enterprises).limit(1);
-      return first ?? null;
+      // Without tenant_slug (e.g., platform realm owner), only auto-bind if unambiguous (exactly 1 enterprise)
+      const rows = await db.select().from(enterprises).limit(2);
+      return rows.length === 1 ? rows[0] : null;
     });
 
     if (!enterprise) return null;
@@ -191,14 +193,20 @@ export class ActorResolverService {
     const isAppAdmin = Boolean(params.isAppAdmin) || isCompanyOwner;
 
     let identity = await this.dbService.withPlatformRead(async (_db, client) => {
+      let scopedSupported = false;
       try {
         const scoped = await client.query<IdentityLookupRow>(
           `SELECT * FROM resolve_actor_identity_scoped($1, $2, $3)`,
           [params.expectedTenantSlug ?? null, params.ssoSubject ?? null, email],
         );
+        scopedSupported = true;
         if (scoped.rows[0]) return scoped.rows[0];
       } catch {
-        // Fallback when migration 0007 has not been applied in an isolated test DB
+        // Fallback only when migration 0007 has not been applied in an isolated test DB
+      }
+      if (scopedSupported) {
+        // Do NOT fall through to legacy unscoped lookup — a missing row means TERMINATED or unknown tenant
+        return null;
       }
       const res = await client.query<IdentityLookupRow>(
         `SELECT * FROM resolve_actor_identity($1)`,

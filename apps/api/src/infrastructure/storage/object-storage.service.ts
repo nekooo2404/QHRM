@@ -104,9 +104,11 @@ export class ObjectStorageService {
 
   async healthCheck(): Promise<boolean> {
     try {
-      await this.ensureBucketExists();
+      await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+      this.bucketReady = true;
       return true;
     } catch {
+      this.bucketReady = false;
       return false;
     }
   }

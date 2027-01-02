@@ -201,7 +201,13 @@ export class VietnamExcelReportsService {
     rows.forEach((r, idx) => {
       sumPit += r.pitVnd;
       const empIns = r.employeeBhxhVnd + r.employeeBhytVnd + r.employeeBhtnVnd;
-      const assessable = Math.max(0, r.grossIncomeVnd - r.nonTaxableAllowanceVnd);
+      const assessable = Math.max(
+        0,
+        r.grossIncomeVnd -
+          r.nonTaxableAllowanceVnd -
+          ((r as { nonTaxableAdjustmentVnd?: number }).nonTaxableAdjustmentVnd ?? 0) -
+          ((r as { taxExemptOvertimePremiumVnd?: number }).taxExemptOvertimePremiumVnd ?? 0),
+      );
       ws.addRow([
         idx + 1,
         r.employeeCode,

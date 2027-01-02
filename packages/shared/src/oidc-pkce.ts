@@ -21,10 +21,25 @@ export function generateRandomState(): string {
 }
 
 export function sanitizeReturnTo(raw: string | null | undefined): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/api/')) {
+  if (
+    !raw ||
+    !raw.startsWith('/') ||
+    raw.startsWith('//') ||
+    raw.startsWith('/api/') ||
+    raw.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(raw)
+  ) {
     return '/';
   }
-  return raw;
+  try {
+    const parsed = new URL(raw, 'https://qhrm.local');
+    if (parsed.origin !== 'https://qhrm.local') {
+      return '/';
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return '/';
+  }
 }
 
 export function deriveSessionKey(secret: string): Buffer {

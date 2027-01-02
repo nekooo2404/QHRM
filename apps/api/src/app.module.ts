@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { GlobalExceptionFilter } from './shared/global-exception.filter';
 import { DatabaseService } from './infrastructure/db/database.service';
 import { ObjectStorageService } from './infrastructure/storage/object-storage.service';
 import { VaultKmsService } from './infrastructure/storage/vault-kms.service';
@@ -88,6 +89,10 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
         }
         return new LocalDevSsoAdapter();
       },
+    },
+    {
+      provide: APP_FILTER,
+      useClass: GlobalExceptionFilter,
     },
     {
       provide: APP_GUARD,

@@ -4,7 +4,7 @@ import {
   Inject,
   Injectable,
 } from '@nestjs/common';
-import { and, desc, eq, lte } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lte } from 'drizzle-orm';
 import type {
   BankUncTemplate,
   PayrollCalculationMode,
@@ -13,7 +13,7 @@ import type {
   PayslipPasswordRule,
   RequestContextActor,
 } from '@qhrm/shared';
-import { DatabaseService } from '../../../infrastructure/db/database.service';
+import { DatabaseService, type QhrmDb } from '../../../infrastructure/db/database.service';
 import { EmailQueueService } from '../../../infrastructure/email/email-queue.service';
 import {
   attendanceConfirmations,
@@ -31,6 +31,7 @@ import {
   payrollRuns,
   payslipPasswordPolicies,
   payslips,
+  salaryAdvances,
   statutoryPolicies,
 } from '../../../infrastructure/db/schema';
 import { ActorResolverService } from '../../iam/infrastructure/actor-resolver.service';
@@ -353,6 +354,7 @@ export class PayrollUseCases {
       runType?: PayrollRunType;
     },
     headers?: Record<string, string | string[] | undefined>,
+    existingTxDb?: QhrmDb,
   ) {
     const auth = authorizeAction(actor, 'payroll:calculate', {
       enterpriseId: actor.enterpriseId,
@@ -365,7 +367,7 @@ export class PayrollUseCases {
     const calculationMode: PayrollCalculationMode = body.calculationMode ?? 'GROSS_TO_NET';
     const runType: PayrollRunType = body.runType ?? 'MONTHLY';
 
-    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const executeInTx = async (db: QhrmDb) => {
       const snapshot = await this.actorResolver.getEntitlementSnapshot(db, actor.enterpriseId);
       const entitlement = evaluateEntitlementCeiling({
         snapshot,
@@ -387,17 +389,19 @@ export class PayrollUseCases {
             eq(payrollRuns.legalEntityId, body.legalEntityId),
             eq(payrollRuns.periodYear, body.periodYear),
             eq(payrollRuns.periodMonth, body.periodMonth),
+            eq(payrollRuns.runType, runType),
           ),
         )
         .limit(1);
 
       if (existingRun) {
         throw new BadRequestException(
-          `Kỳ lương ${body.periodMonth}/${body.periodYear} cho Pháp nhân này đã tồn tại (trạng thái: ${existingRun.status}).`,
+          `Kỳ lương ${body.periodMonth}/${body.periodYear} (${runType}) cho Pháp nhân này đã tồn tại (trạng thái: ${existingRun.status}).`,
         );
       }
 
       // Pin Statutory Policy effective on or before the period end date (ADR-0004)
+      const periodStartIso = `${body.periodYear}-${String(body.periodMonth).padStart(2, '0')}-01`;
       const periodEndIso = new Date(Date.UTC(body.periodYear, body.periodMonth, 0))
         .toISOString()
         .slice(0, 10);
@@ -465,7 +469,13 @@ export class PayrollUseCases {
         db
           .select()
           .from(attendanceRecords)
-          .where(eq(attendanceRecords.legalEntityId, body.legalEntityId)),
+          .where(
+            and(
+              eq(attendanceRecords.legalEntityId, body.legalEntityId),
+              gte(attendanceRecords.workDate, periodStartIso),
+              lte(attendanceRecords.workDate, periodEndIso),
+            ),
+          ),
         db
           .select()
           .from(payrollRuns)
@@ -590,7 +600,13 @@ export class PayrollUseCases {
         const empDailyRows = periodAttendance.filter(
           (a) => a.employeeId === emp.id && a.workDate.startsWith(periodStr),
         );
-        const otWeekday = empDailyRows.reduce((s, r) => s + Number(r.otWeekdayHours), 0) || (conf ? Number(conf.otHours) : 0);
+        // Only fall back to confirmation summary otHours when no daily records exist (prevents 150% phantom OT double-pay on weekend/holiday OT)
+        const otWeekday =
+          empDailyRows.length > 0
+            ? empDailyRows.reduce((s, r) => s + Number(r.otWeekdayHours), 0)
+            : conf
+              ? Number(conf.otHours)
+              : 0;
         const otWeekend = empDailyRows.reduce((s, r) => s + Number(r.otWeekendHours), 0);
         const otHoliday = empDailyRows.reduce((s, r) => s + Number(r.otHolidayHours), 0);
         const otNight = empDailyRows.reduce((s, r) => s + Number(r.otNightHours), 0);
@@ -746,7 +762,12 @@ export class PayrollUseCases {
       );
 
       return updatedRun;
-    });
+    };
+
+    if (existingTxDb) {
+      return executeInTx(existingTxDb);
+    }
+    return this.dbService.withTenantTx(actor.enterpriseId, executeInTx);
   }
 
   async getAnnualTaxSettlementPreview(actor: RequestContextActor, year: number) {
@@ -757,29 +778,35 @@ export class PayrollUseCases {
     if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
 
     return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
-      const [allRuns, allSlips, allEmps, [policyRow]] = await Promise.all([
+      const [allRuns, allEmps, [policyRow]] = await Promise.all([
         db.select().from(payrollRuns).where(eq(payrollRuns.periodYear, year)),
-        db.select().from(payslips),
         db.select().from(employees),
         db.select().from(statutoryPolicies).orderBy(desc(statutoryPolicies.effectiveFrom)).limit(1),
       ]);
       const policy = mapPolicyRow(policyRow);
-      const validRunIds = new Set(
-        allRuns
-          .filter(
-            (r) =>
-              (!actor.legalEntityId || r.legalEntityId === actor.legalEntityId) &&
-              actor.allowedLegalEntityIds.includes(r.legalEntityId),
-          )
-          .map((r) => r.id),
-      );
+      // Only include finalized/locked payroll runs for statutory annual PIT settlement
+      const validRunIdsList = allRuns
+        .filter(
+          (r) =>
+            r.status === 'LOCKED' &&
+            (!actor.legalEntityId || r.legalEntityId === actor.legalEntityId) &&
+            actor.allowedLegalEntityIds.includes(r.legalEntityId),
+        )
+        .map((r) => r.id);
+      const allSlips =
+        validRunIdsList.length > 0
+          ? await db.select().from(payslips).where(inArray(payslips.payrollRunId, validRunIdsList))
+          : [];
       const empMap = new Map(allEmps.map((e) => [e.id, e]));
       const grouped = new Map<string, { assessable: number; ins: number; pit: number; months: number }>();
 
       for (const s of allSlips) {
-        if (!validRunIds.has(s.payrollRunId)) continue;
         const curr = grouped.get(s.employeeId) ?? { assessable: 0, ins: 0, pit: 0, months: 0 };
-        curr.assessable += Math.max(0, s.grossIncomeVnd - s.nonTaxableAllowanceVnd);
+        const taxExemptOt = Number((s.snapshotJson as Record<string, unknown> | null)?.taxExemptOvertimePremiumVnd ?? 0);
+        curr.assessable += Math.max(
+          0,
+          s.grossIncomeVnd - s.nonTaxableAllowanceVnd - s.nonTaxableAdjustmentVnd - taxExemptOt,
+        );
         curr.ins += s.employeeBhxhVnd + s.employeeBhytVnd + s.employeeBhtnVnd;
         curr.pit += s.pitVnd;
         curr.months += 1;
@@ -875,6 +902,21 @@ export class PayrollUseCases {
         })
         .where(eq(payrollRuns.id, run.id))
         .returning();
+
+      // When a payroll run is LOCKED, mark any recovered salary advances as RECOVERED
+      if (decision.nextStatus === 'LOCKED') {
+        const appliedAdjs = await db
+          .select({ id: payrollAdjustments.id })
+          .from(payrollAdjustments)
+          .where(eq(payrollAdjustments.appliedPayrollRunId, run.id));
+        const adjIds = appliedAdjs.map((a) => a.id);
+        if (adjIds.length > 0) {
+          await db
+            .update(salaryAdvances)
+            .set({ status: 'RECOVERED', updatedAt: new Date() })
+            .where(inArray(salaryAdvances.payrollAdjustmentId, adjIds));
+        }
+      }
 
       await this.actorResolver.recordAudit(
         db,
@@ -1661,7 +1703,10 @@ export class PayrollUseCases {
     runId: string,
     headers?: Record<string, string | string[] | undefined>,
   ) {
-    const existingMeta = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    // Atomic single-transaction recalculate: locks run FOR UPDATE, resets adjustments, deletes old run,
+    // and calculates new run inside the SAME DB transaction so any failure rolls back cleanly!
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      await client.query(`SELECT id FROM payroll_runs WHERE id = $1 FOR UPDATE`, [runId]);
       const [run] = await db.select().from(payrollRuns).where(eq(payrollRuns.id, runId)).limit(1);
       if (!run) throw new BadRequestException('Không tìm thấy kỳ lương.');
 
@@ -1685,16 +1730,19 @@ export class PayrollUseCases {
         .where(eq(payrollAdjustments.appliedPayrollRunId, run.id));
       await db.delete(payrollRuns).where(eq(payrollRuns.id, run.id));
 
-      return {
-        legalEntityId: run.legalEntityId,
-        periodYear: run.periodYear,
-        periodMonth: run.periodMonth,
-        standardWorkDays: run.standardWorkDays,
-        calculationMode: run.calculationMode as PayrollCalculationMode,
-        runType: run.runType as PayrollRunType,
-      };
+      return this.calculateRun(
+        actor,
+        {
+          legalEntityId: run.legalEntityId,
+          periodYear: run.periodYear,
+          periodMonth: run.periodMonth,
+          standardWorkDays: run.standardWorkDays,
+          calculationMode: run.calculationMode as PayrollCalculationMode,
+          runType: run.runType as PayrollRunType,
+        },
+        headers,
+        db,
+      );
     });
-
-    return this.calculateRun(actor, existingMeta, headers);
   }
 }

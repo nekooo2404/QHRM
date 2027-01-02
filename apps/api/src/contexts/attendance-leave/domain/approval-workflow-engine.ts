@@ -166,30 +166,26 @@ export function canActorApproveWorkflowStep(params: {
     case 'PAYROLL_ADMIN':
       return (
         actor.role === 'PAYROLL_ADMIN' &&
-        (actor.allowedLegalEntityIds.length === 0 ||
-          actor.allowedLegalEntityIds.includes(targetLegalEntityId))
+        actor.allowedLegalEntityIds.includes(targetLegalEntityId)
       );
     case 'ENTITY_HR_ADMIN':
       return (
         actor.role === 'ENTITY_HR_ADMIN' &&
-        (actor.allowedLegalEntityIds.length === 0 ||
-          actor.allowedLegalEntityIds.includes(targetLegalEntityId))
+        actor.allowedLegalEntityIds.includes(targetLegalEntityId)
       );
     case 'LINE_MANAGER': {
       if (actor.role === 'ENTITY_HR_ADMIN') {
-        return (
-          actor.allowedLegalEntityIds.length === 0 ||
-          actor.allowedLegalEntityIds.includes(targetLegalEntityId)
-        );
+        return actor.allowedLegalEntityIds.includes(targetLegalEntityId);
       }
       if (actor.role === 'LINE_MANAGER') {
-        if (!targetDepartmentId) return true;
+        if (!actor.allowedLegalEntityIds.includes(targetLegalEntityId)) return false;
         const allowed = new Set<string>([
           ...(actor.allowedDepartmentIds ?? []),
           ...(actor.delegatedDepartmentIds ?? []),
           ...(actor.departmentId ? [actor.departmentId] : []),
         ]);
-        return allowed.size === 0 || allowed.has(targetDepartmentId);
+        if (!targetDepartmentId) return allowed.size > 0;
+        return allowed.size > 0 && allowed.has(targetDepartmentId);
       }
       // Delegated employee acting as temporary approver for targetDepartmentId
       if (targetDepartmentId && (actor.delegatedDepartmentIds ?? []).includes(targetDepartmentId)) {

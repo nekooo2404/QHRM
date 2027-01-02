@@ -83,17 +83,17 @@
   --stage-veil-mid: rgba(11, 16, 27, 0.34);
 
   --ink-primary: #f1f5f9;
-  --ink-secondary: #94a3b8;
-  --ink-tertiary: #64748b;
+  --ink-secondary: #cbd5e1;
+  --ink-tertiary: #94a3b8;
 
   --border-hairline: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.16);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 
-  --accent-primary: #4ea1ff;
-  --accent-primary-hover: #74b7ff;
-  --accent-soft: rgba(78, 161, 255, 0.15);
-  --accent-ring: rgba(78, 161, 255, 0.36);
+  --accent-primary: #2563eb;
+  --accent-primary-hover: #3b82f6;
+  --accent-soft: rgba(59, 130, 246, 0.18);
+  --accent-ring: rgba(96, 165, 250, 0.42);
 
   --status-success: #4ade80;
   --status-success-bg: rgba(74, 222, 128, 0.14);

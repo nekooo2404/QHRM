@@ -83,7 +83,19 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   }
 
   const payrollLocked = bootstrap ? !bootstrap.entitlement.allowedModules.includes('PAYROLL') : false;
-  const isEmployeeOnly = bootstrap?.actor.role === 'EMPLOYEE';
+  const actorRole = bootstrap?.actor.role ?? 'EMPLOYEE';
+  const isEmployeeOnly = actorRole === 'EMPLOYEE';
+  const canSeePayrollNav =
+    actorRole === 'TENANT_ADMIN' ||
+    actorRole === 'PLATFORM_ADMIN' ||
+    actorRole === 'PAYROLL_ADMIN' ||
+    Boolean(bootstrap?.actor.isCompanyOwner);
+  const canSeeSettingsNav =
+    actorRole === 'TENANT_ADMIN' ||
+    actorRole === 'PLATFORM_ADMIN' ||
+    actorRole === 'ENTITY_HR_ADMIN' ||
+    actorRole === 'PAYROLL_ADMIN' ||
+    Boolean(bootstrap?.actor.isCompanyOwner);
 
   const personalNav = [
     { href: '/ess', label: t('ess'), icon: UserCircle, locked: false },
@@ -96,8 +108,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           { href: '/employees', label: t('employees'), icon: Users, locked: false },
           { href: '/attendance', label: t('attendance'), icon: CalendarClock, locked: false },
           { href: '/performance', label: t('performance'), icon: Award, locked: false },
-          { href: '/payroll', label: t('payroll'), icon: Wallet, locked: payrollLocked },
-          { href: '/settings', label: t('settings'), icon: Settings, locked: false },
+          ...(canSeePayrollNav ? [{ href: '/payroll', label: t('payroll'), icon: Wallet, locked: payrollLocked }] : []),
+          ...(canSeeSettingsNav ? [{ href: '/settings', label: t('settings'), icon: Settings, locked: false }] : []),
         ]
       : []),
   ];
@@ -111,7 +123,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         { href: '/', label: 'Tổng quan', icon: LayoutDashboard, locked: false },
         { href: '/employees', label: 'Nhân sự', icon: Users, locked: false },
         { href: '/attendance', label: 'Công', icon: CalendarClock, locked: false },
-        { href: '/payroll', label: 'Lương', icon: Wallet, locked: payrollLocked },
+        { href: '/performance', label: 'KPI', icon: Award, locked: false },
+        ...(canSeePayrollNav ? [{ href: '/payroll', label: 'Lương', icon: Wallet, locked: payrollLocked }] : []),
+        ...(canSeeSettingsNav ? [{ href: '/settings', label: 'Cài đặt', icon: Settings, locked: false }] : []),
         { href: '/ess', label: 'Cá nhân', icon: UserCircle, locked: false },
       ];
 

@@ -146,7 +146,7 @@ services:
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-https://hrm.qtsgroup.vn}
       CORS_ORIGINS: ${CORS_ORIGINS:-https://hrm.qtsgroup.vn}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-loopback,linklocal,uniquelocal,10.0.0.1,103.75.185.136}
-      DATABASE_ADMIN_URL: postgres://${POSTGRES_ADMIN_USER:-qhrm_admin}:${POSTGRES_ADMIN_PASSWORD}@postgres:5432/${POSTGRES_DB:-qhrm}
+      # Runtime API strictly uses least-privilege RLS role qhrm_app (NEVER pass superuser DATABASE_ADMIN_URL here)
       DATABASE_URL: postgres://qhrm_app:${QHRM_APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-qhrm}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       ENABLE_BACKGROUND_WORKERS: "true"

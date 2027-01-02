@@ -176,6 +176,17 @@ export class RbacController {
     const body = validateWithZod(createRoleSchema, rawBody);
     const code = body.code.toUpperCase();
 
+    const privilegedPerms = new Set(['enterprise:manage', 'sso_sync:manage', 'payroll:lock']);
+    if (
+      body.permissions.some((p) => privilegedPerms.has(p)) &&
+      !actor.isCompanyOwner &&
+      actor.role !== 'PLATFORM_ADMIN'
+    ) {
+      throw new ForbiddenException(
+        'Chỉ Chủ doanh nghiệp (Company Owner) mới được tạo vai trò chứa quyền quản trị tối cao Enterprise.',
+      );
+    }
+
     return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const [created] = await db
         .insert(rbacRoles)
@@ -295,18 +306,31 @@ export class RbacController {
         .limit(1);
       if (!roleDef) throw new BadRequestException('Không tìm thấy vai trò.');
 
-      // ADR-0005 Q13: Only Company Owner can assign/modify TENANT_ADMIN privileges
+      // ADR-0005 Q13: Only Company Owner can assign/modify TENANT_ADMIN or ENTERPRISE-wide privileges
       if (
-        (roleDef.code === 'TENANT_ADMIN' || targetEmp.role === 'TENANT_ADMIN') &&
-        !actor.isCompanyOwner
+        (roleDef.code === 'TENANT_ADMIN' ||
+          targetEmp.role === 'TENANT_ADMIN' ||
+          body.scopeType === 'ENTERPRISE') &&
+        !actor.isCompanyOwner &&
+        actor.role !== 'PLATFORM_ADMIN'
       ) {
         throw new ForbiddenException(
-          'Chỉ Chủ doanh nghiệp (Company Owner) mới được thay đổi quyền Quản trị toàn Enterprise.',
+          'Chỉ Chủ doanh nghiệp (Company Owner) mới được cấp hoặc thay đổi quyền phạm vi toàn Enterprise.',
         );
       }
 
-      if (body.scopeType === 'LEGAL_ENTITIES' && body.legalEntityIds.length === 0) {
-        throw new BadRequestException('Vui lòng chọn ít nhất 1 công ty thành viên cho phạm vi Pháp nhân.');
+      if (body.scopeType === 'LEGAL_ENTITIES') {
+        if (body.legalEntityIds.length === 0) {
+          throw new BadRequestException('Vui lòng chọn ít nhất 1 công ty thành viên cho phạm vi Pháp nhân.');
+        }
+        if (
+          !actor.isCompanyOwner &&
+          actor.role !== 'TENANT_ADMIN' &&
+          actor.role !== 'PLATFORM_ADMIN' &&
+          body.legalEntityIds.some((leId) => !actor.allowedLegalEntityIds.includes(leId))
+        ) {
+          throw new ForbiddenException('Không được phân quyền vượt quá các Pháp nhân bạn đang phụ trách.');
+        }
       }
       if (body.scopeType === 'DEPARTMENT_SUBTREE' && !body.departmentId) {
         throw new BadRequestException('Vui lòng chọn phòng ban gốc cho phạm vi Cây phòng ban.');
@@ -429,6 +453,20 @@ export class RbacController {
       const deptId = body.departmentId ?? delegator.departmentId;
       if (!deptId) {
         throw new BadRequestException('Vui lòng chọn phòng ban áp dụng ủy quyền.');
+      }
+
+      if (!isAdmin) {
+        const allowedDepts =
+          actor.allowedDepartmentIds && actor.allowedDepartmentIds.length > 0
+            ? actor.allowedDepartmentIds
+            : actor.departmentId
+              ? [actor.departmentId]
+              : [];
+        if (!allowedDepts.includes(deptId)) {
+          throw new ForbiddenException(
+            'Trưởng bộ phận chỉ được ủy quyền duyệt đơn trong phạm vi phòng ban trực thuộc mình.',
+          );
+        }
       }
 
       const [created] = await db

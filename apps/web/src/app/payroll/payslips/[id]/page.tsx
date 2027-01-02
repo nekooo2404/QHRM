@@ -15,7 +15,8 @@ export default function ShareablePayslipDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const { apiCtx, handleApiError } = useWorkspace();
+  const { apiCtx, bootstrap, handleApiError } = useWorkspace();
+  const isEmployeeOnly = bootstrap?.actor.role === 'EMPLOYEE';
 
   const { data: slip, isLoading, error } = useQuery({
     queryKey: ['payslip-detail', id, apiCtx.actorEmail],
@@ -35,11 +36,11 @@ export default function ShareablePayslipDetailPage({
     <div className="mx-auto max-w-2xl space-y-5">
       <div className="no-print flex flex-wrap items-center justify-between gap-2">
         <Link
-          href="/payroll"
+          href={isEmployeeOnly ? '/ess' : '/payroll'}
           className="inline-flex items-center gap-1 text-sm font-medium hover:underline"
           style={{ color: 'var(--accent-primary)' }}
         >
-          <ChevronLeft className="h-4 w-4" /> Quay lại Bảng lương
+          <ChevronLeft className="h-4 w-4" /> {isEmployeeOnly ? 'Quay lại Không gian của tôi' : 'Quay lại Bảng lương'}
         </Link>
         <div className="flex items-center gap-2">
           <button
@@ -97,12 +98,21 @@ export default function ShareablePayslipDetailPage({
           <Row label="Lương tăng ca" value={formatVnd(slip.overtimePayVnd)} />
           <Row label="Phụ cấp chịu thuế" value={formatVnd(slip.taxableAllowanceVnd)} />
           <Row label="Phụ cấp miễn thuế" value={formatVnd(slip.nonTaxableAllowanceVnd)} />
+          {Number(slip.taxableAdjustmentVnd ?? 0) > 0 && (
+            <Row label="Thưởng / Khoản cộng chịu thuế" value={`+${formatVnd(slip.taxableAdjustmentVnd)}`} />
+          )}
+          {Number(slip.nonTaxableAdjustmentVnd ?? 0) > 0 && (
+            <Row label="Khoản cộng miễn thuế" value={`+${formatVnd(slip.nonTaxableAdjustmentVnd)}`} />
+          )}
           <Row label="Tổng thu nhập" value={formatVnd(slip.grossIncomeVnd)} bold />
           <Row label="Bảo hiểm xã hội (8%)" value={`-${formatVnd(slip.employeeBhxhVnd)}`} danger />
           <Row label="Bảo hiểm y tế (1,5%)" value={`-${formatVnd(slip.employeeBhytVnd)}`} danger />
           <Row label="Bảo hiểm thất nghiệp (1%)" value={`-${formatVnd(slip.employeeBhtnVnd)}`} danger />
           <Row label="Thu nhập tính thuế" value={formatVnd(slip.taxableIncomeVnd)} />
           <Row label="Thuế thu nhập cá nhân" value={`-${formatVnd(slip.pitVnd)}`} danger />
+          {Number(slip.deductionAdjustmentVnd ?? 0) > 0 && (
+            <Row label="Khấu trừ tạm ứng / khác" value={`-${formatVnd(slip.deductionAdjustmentVnd)}`} danger />
+          )}
           <Row label="Phần bảo hiểm & công đoàn công ty đóng thêm" value={formatVnd(slip.employerInsuranceVnd)} bold />
         </div>
       </div>

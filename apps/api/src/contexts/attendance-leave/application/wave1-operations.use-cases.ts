@@ -36,7 +36,11 @@ export class Wave1OperationsUseCases {
     @Inject(NotificationHubService) private readonly notificationHub: NotificationHubService,
   ) {}
 
-  private assertCanConfigureOps(actor: RequestContextActor, action: string) {
+  private assertCanConfigureOps(
+    actor: RequestContextActor,
+    action: string,
+    targetLegalEntityId?: string | null,
+  ) {
     if (
       actor.role !== 'TENANT_ADMIN' &&
       actor.role !== 'PLATFORM_ADMIN' &&
@@ -46,6 +50,19 @@ export class Wave1OperationsUseCases {
       throw new ForbiddenException({
         code: 'FORBIDDEN_SCOPE',
         message: 'Chỉ Chủ doanh nghiệp hoặc Quản trị nhân sự mới có quyền cấu hình mục này.',
+        action,
+        routeTo: 'COMPANY_OWNER',
+      });
+    }
+    if (
+      targetLegalEntityId &&
+      actor.role === 'ENTITY_HR_ADMIN' &&
+      !actor.isCompanyOwner &&
+      !actor.allowedLegalEntityIds.includes(targetLegalEntityId)
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN_SCOPE',
+        message: 'Bạn không có quyền cấu hình vận hành cho Pháp nhân khác.',
         action,
         routeTo: 'COMPANY_OWNER',
       });

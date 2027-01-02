@@ -238,7 +238,7 @@ export function calculateGrossToNetPayslip(
     taxExemptOvertimePremiumVnd;
   const taxableIncomeVnd = Math.max(0, assessableIncome - deductions);
   const pitVnd = calculateProgressiveVietnamPit(taxableIncomeVnd, policy.taxBrackets);
-  const netPayVnd = grossIncomeVnd - totalEmployeeInsurance - pitVnd - deductionAdjustmentVnd;
+  const netPayVnd = Math.max(0, grossIncomeVnd - totalEmployeeInsurance - pitVnd - deductionAdjustmentVnd);
 
   return {
     proratedSalaryVnd,
@@ -297,15 +297,22 @@ export function calculateNetToGrossPayslip(
   const estimatedPit = calculateProgressiveVietnamPit(estimatedTaxable, policy.taxBrackets);
   const preInsGross = targetNetPayVnd + estimatedPit;
 
-  // Binary search around analytical gross to account for capped BHXH/BHYT/BHTN & OT interaction
+  // Binary search base Gross WITHOUT overtime so OT pay is never absorbed/wiped out by Net->Gross conversion
+  const zeroOtInput: PayslipCalculationInput = {
+    ...input,
+    otWeekdayHours: 0,
+    otWeekendHours: 0,
+    otHolidayHours: 0,
+    otNightHours: 0,
+  };
   const evalAtGrossBase = (candidateBaseGross: number): PayslipCalculationResult => {
     const insSalary =
-      input.insuranceSalaryVnd > 0 && input.insuranceSalaryVnd !== input.baseSalaryVnd
-        ? input.insuranceSalaryVnd
+      zeroOtInput.insuranceSalaryVnd > 0 && zeroOtInput.insuranceSalaryVnd !== zeroOtInput.baseSalaryVnd
+        ? zeroOtInput.insuranceSalaryVnd
         : candidateBaseGross;
     return calculateGrossToNetPayslip(
       {
-        ...input,
+        ...zeroOtInput,
         baseSalaryVnd: candidateBaseGross,
         insuranceSalaryVnd: insSalary,
       },
@@ -319,6 +326,7 @@ export function calculateNetToGrossPayslip(
     high *= 2;
   }
 
+  let bestGrossBase = low;
   let best = evalAtGrossBase(low);
   let bestDiff = Math.abs(best.netPayVnd - targetNetPayVnd);
 
@@ -328,10 +336,12 @@ export function calculateNetToGrossPayslip(
     const diff = res.netPayVnd - targetNetPayVnd;
     if (Math.abs(diff) < bestDiff) {
       best = res;
+      bestGrossBase = mid;
       bestDiff = Math.abs(diff);
     }
     if (diff === 0) {
       best = res;
+      bestGrossBase = mid;
       break;
     }
     if (diff < 0) {
@@ -341,7 +351,28 @@ export function calculateNetToGrossPayslip(
     }
   }
 
-  return best;
+  // If employee worked overtime, apply real OT hours ON TOP of the solved Gross base
+  const hasOvertime =
+    (input.otWeekdayHours ?? 0) > 0 ||
+    (input.otWeekendHours ?? 0) > 0 ||
+    (input.otHolidayHours ?? 0) > 0 ||
+    (input.otNightHours ?? 0) > 0;
+  if (!hasOvertime) {
+    return best;
+  }
+
+  const finalInsSalary =
+    input.insuranceSalaryVnd > 0 && input.insuranceSalaryVnd !== input.baseSalaryVnd
+      ? input.insuranceSalaryVnd
+      : bestGrossBase;
+  return calculateGrossToNetPayslip(
+    {
+      ...input,
+      baseSalaryVnd: bestGrossBase,
+      insuranceSalaryVnd: finalInsSalary,
+    },
+    policy,
+  );
 }
 
 export class NetToGrossStrategy implements PayrollCalculationStrategy {

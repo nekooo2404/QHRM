@@ -22,7 +22,18 @@ async function proxyHandler(
 ) {
   const { path } = await context.params;
   const authMode = getAuthMode();
-  const targetUrl = `${getInternalApiBase()}/api/${path.join('/')}${req.nextUrl.search}`;
+  if (
+    !Array.isArray(path) ||
+    path.length === 0 ||
+    path.some((seg) => !seg || seg === '.' || seg === '..' || seg.includes('/') || seg.includes('\\')) ||
+    (path[0] === 'v1' && path[1] === 'internal')
+  ) {
+    return NextResponse.json(
+      { code: 'INVALID_PROXY_PATH', message: 'Đường dẫn API không hợp lệ.' },
+      { status: 400 },
+    );
+  }
+  const targetUrl = `${getInternalApiBase()}/api/${path.map((s) => encodeURIComponent(s)).join('/')}${req.nextUrl.search}`;
 
   const outboundHeaders = new Headers();
   const contentType = req.headers.get('content-type');
@@ -71,6 +82,7 @@ async function proxyHandler(
     headers: outboundHeaders,
     body: bodyBuffer,
     cache: 'no-store',
+    signal: AbortSignal.timeout(30_000),
   });
 
   const respHeaders = new Headers();

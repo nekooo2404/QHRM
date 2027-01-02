@@ -125,7 +125,14 @@ export default function EmployeesPage() {
     queryFn: () => apiRequest<any>('/api/v1/core-hr/documents', apiCtx),
   });
 
+  // Dedicated full list (up to 100) for e-Sign, Checklist, and Upload employee selectors (not truncated to page 1 / 10 rows)
+  const { data: selectorEmployeesData } = useQuery({
+    queryKey: ['employees-selector', apiCtx.actorEmail, apiCtx.legalEntityId],
+    queryFn: () => apiRequest<any>('/api/v1/core-hr/employees?page=1&pageSize=100', apiCtx),
+  });
+
   const employees = hrData?.employees ?? [];
+  const allEmployeesForSelectors = selectorEmployeesData?.employees ?? employees;
   const pagination = hrData?.pagination ?? { page: 1, pageSize: 10, total: 0, totalPages: 1 };
   const departments = hrData?.departments ?? [];
   const documentVault = docVault ?? { canDownloadRaw: false, documents: [], complianceAlerts: [] };
@@ -202,7 +209,9 @@ export default function EmployeesPage() {
           body: JSON.stringify({
             fileName: file.name,
             contentBase64: base64,
-            legalEntityId: legalEntities[0]?.id,
+            legalEntityId:
+              (apiCtx.legalEntityId && apiCtx.legalEntityId !== 'ALL' ? apiCtx.legalEntityId : undefined) ??
+              legalEntities[0]?.id,
           }),
         },
       );
@@ -296,8 +305,8 @@ export default function EmployeesPage() {
         ]}
       />
 
-      {tab === 'esign' && <EsignContractsTab employees={employees} />}
-      {tab === 'checklists' && <LifecycleChecklistsTab employees={employees} />}
+      {tab === 'esign' && <EsignContractsTab employees={allEmployeesForSelectors} />}
+      {tab === 'checklists' && <LifecycleChecklistsTab employees={allEmployeesForSelectors} />}
 
       {/* Directory Filter Bar */}
       {tab === 'directory' && (

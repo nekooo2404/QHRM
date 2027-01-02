@@ -68,10 +68,18 @@ export default function DashboardPage() {
   const t = useTranslations('dashboard');
   const { apiCtx, bootstrap } = useWorkspace();
 
-  const { data: overview, isLoading } = useQuery({
+  const { data: overview, isLoading, error } = useQuery({
     queryKey: ['overview', apiCtx.actorEmail, apiCtx.legalEntityId],
     queryFn: () => apiRequest<OverviewResponse>('/api/v1/core-hr/overview', apiCtx),
   });
+
+  if (error) {
+    return (
+      <div className="apple-card p-6 text-sm" style={{ color: 'var(--status-danger)' }}>
+        {error instanceof Error ? error.message : 'Không thể tải dữ liệu tổng quan.'}
+      </div>
+    );
+  }
 
   if (isLoading || !overview) {
     return (

@@ -1,4 +1,4 @@
-import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import type {
   ChecklistTaskOwnerTeam,
   DocumentTemplateCategory,
@@ -84,8 +84,18 @@ export function generateSixDigitOtp(): string {
   return String(randomInt(100_000, 1_000_000));
 }
 
+function getOtpPepper(): string {
+  return (
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.SSO_HMAC_SECRET?.trim() ||
+    'qhrm-local-dev-otp-pepper'
+  );
+}
+
 export function hashOtpCode(envelopeId: string, otpCode: string): string {
-  return createHash('sha256').update(`${envelopeId}:${otpCode.trim()}`).digest('hex');
+  return createHmac('sha256', getOtpPepper())
+    .update(`${envelopeId}:${otpCode.trim()}`)
+    .digest('hex');
 }
 
 export function verifyOtpCodeHash(

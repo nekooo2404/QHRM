@@ -44,7 +44,11 @@ export class Wave2FlexPayrollUseCases {
     @Inject(VietnamExcelReportsService) private readonly excelReports: VietnamExcelReportsService,
   ) {}
 
-  private assertCanManagePayroll(actor: RequestContextActor, action: string) {
+  private assertCanManagePayroll(
+    actor: RequestContextActor,
+    action: string,
+    targetLegalEntityId?: string | null,
+  ) {
     if (
       actor.role !== 'TENANT_ADMIN' &&
       actor.role !== 'PLATFORM_ADMIN' &&
@@ -54,6 +58,19 @@ export class Wave2FlexPayrollUseCases {
       throw new ForbiddenException({
         code: 'FORBIDDEN_SCOPE',
         message: 'Chỉ Kế toán tiền lương hoặc Chủ doanh nghiệp mới có quyền cấu hình công thức lương và duyệt tạm ứng.',
+        action,
+        routeTo: 'COMPANY_OWNER',
+      });
+    }
+    if (
+      targetLegalEntityId &&
+      actor.role === 'PAYROLL_ADMIN' &&
+      !actor.isCompanyOwner &&
+      !actor.allowedLegalEntityIds.includes(targetLegalEntityId)
+    ) {
+      throw new ForbiddenException({
+        code: 'FORBIDDEN_SCOPE',
+        message: 'Bạn không có quyền thao tác dữ liệu tiền lương của Pháp nhân khác.',
         action,
         routeTo: 'COMPANY_OWNER',
       });
@@ -365,19 +382,48 @@ export class Wave2FlexPayrollUseCases {
     if (!actor.employeeId) {
       throw new BadRequestException('Tài khoản của bạn chưa gắn với hồ sơ nhân viên.');
     }
-    const now = new Date();
-    const year = body.periodYear ?? now.getUTCFullYear();
-    const month = body.periodMonth ?? now.getUTCMonth() + 1;
+    // Always derive current Vietnam date/month to prevent arbitrary future-month or locked-month cap bypass
+    const vnParts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+      .format(new Date())
+      .split('-')
+      .map(Number);
+    const year = vnParts[0];
+    const month = vnParts[1];
+    const dayOfMonth = vnParts[2];
     const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    const dayOfMonth = now.getUTCDate();
 
-    const out = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const out = await this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      // Lock employee row FOR UPDATE to serialize concurrent salary advance requests (closes 50% cap TOCTOU bypass)
+      await client.query(`SELECT id FROM employees WHERE id = $1 FOR UPDATE`, [actor.employeeId!]);
       const [emp] = await db
         .select()
         .from(employees)
         .where(eq(employees.id, actor.employeeId!))
         .limit(1);
       if (!emp) throw new BadRequestException('Không tìm thấy hồ sơ nhân viên.');
+
+      const [lockedRun] = await db
+        .select({ id: payrollRuns.id })
+        .from(payrollRuns)
+        .where(
+          and(
+            eq(payrollRuns.legalEntityId, emp.legalEntityId),
+            eq(payrollRuns.periodYear, year),
+            eq(payrollRuns.periodMonth, month),
+            eq(payrollRuns.status, 'LOCKED'),
+          ),
+        )
+        .limit(1);
+      if (lockedRun) {
+        throw new BadRequestException(
+          `Bảng lương tháng ${month}/${year} đã chốt (LOCKED), không thể tạo yêu cầu tạm ứng cho kỳ này.`,
+        );
+      }
 
       const [[contract], existingMonthAdvances, allEmps] = await Promise.all([
         db
@@ -479,13 +525,19 @@ export class Wave2FlexPayrollUseCases {
   ) {
     this.assertCanManagePayroll(actor, 'salary_advance:decide');
 
-    const res = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const res = await this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      // Lock salary advance row FOR UPDATE to prevent double-approval double-deduction TOCTOU
+      await client.query(`SELECT id FROM salary_advances WHERE id = $1 FOR UPDATE`, [advanceId]);
       const [adv] = await db
         .select()
         .from(salaryAdvances)
         .where(eq(salaryAdvances.id, advanceId))
         .limit(1);
       if (!adv) throw new BadRequestException('Không tìm thấy yêu cầu tạm ứng lương.');
+      this.assertCanManagePayroll(actor, 'salary_advance:decide', adv.legalEntityId);
+      if (actor.employeeId && adv.employeeId === actor.employeeId && !actor.isCompanyOwner) {
+        throw new ForbiddenException('Không được tự phê duyệt yêu cầu tạm ứng lương của chính mình.');
+      }
       if (adv.status !== 'PENDING') {
         throw new BadRequestException(`Yêu cầu tạm ứng đã được xử lý (${adv.status}).`);
       }
@@ -506,7 +558,7 @@ export class Wave2FlexPayrollUseCases {
             rejectionReason: body.rejectionReason ?? 'Từ chối theo chính sách tạm ứng',
             updatedAt: new Date(),
           })
-          .where(eq(salaryAdvances.id, adv.id))
+          .where(and(eq(salaryAdvances.id, adv.id), eq(salaryAdvances.status, 'PENDING')))
           .returning();
 
         await this.actorResolver.recordAudit(
@@ -519,6 +571,25 @@ export class Wave2FlexPayrollUseCases {
           headers,
         );
         return { updated: rejected, emp };
+      }
+
+      // Ensure target payroll period is NOT already LOCKED before creating deduction
+      const [lockedRun] = await db
+        .select({ id: payrollRuns.id })
+        .from(payrollRuns)
+        .where(
+          and(
+            eq(payrollRuns.legalEntityId, adv.legalEntityId),
+            eq(payrollRuns.periodYear, adv.periodYear),
+            eq(payrollRuns.periodMonth, adv.periodMonth),
+            eq(payrollRuns.status, 'LOCKED'),
+          ),
+        )
+        .limit(1);
+      if (lockedRun) {
+        throw new BadRequestException(
+          `Bảng lương T${adv.periodMonth}/${adv.periodYear} đã chốt (LOCKED), không thể duyệt tạm ứng để trừ vào kỳ này.`,
+        );
       }
 
       // On APPROVE: automatically create a DEDUCTION (ADVANCE_RECOVERY) in `payroll_adjustments`
@@ -606,6 +677,7 @@ export class Wave2FlexPayrollUseCases {
         .where(eq(payrollRuns.id, runId))
         .limit(1);
       if (!run) throw new BadRequestException('Không tìm thấy kỳ lương.');
+      this.assertCanManagePayroll(actor, 'payroll:export_accounting', run.legalEntityId);
 
       const [[le], runSlips] = await Promise.all([
         db.select().from(legalEntities).where(eq(legalEntities.id, run.legalEntityId)).limit(1),
@@ -621,13 +693,15 @@ export class Wave2FlexPayrollUseCases {
       const totalNetPayVnd = runSlips.reduce((s, p) => s + p.netPayVnd, 0);
       const totalEmployerAll = runSlips.reduce((s, p) => s + p.employerInsuranceVnd, 0);
 
-      // Standard VN employer statutory split (17.5% BHXH, 3% BHYT, 1% BHTN, 2% KPCĐ = 23.5% total)
-      const totalEmployerBhxhVnd = Math.round((totalEmployerAll * 17.5) / 23.5);
-      const totalEmployerBhytVnd = Math.round((totalEmployerAll * 3.0) / 23.5);
-      const totalEmployerBhtnVnd = Math.round((totalEmployerAll * 1.0) / 23.5);
+      // Compute exact Employer statutory split from each payslip's capped bases (46.8M BHXH/BHYT/KPCĐ vs 20x region min wage BHTN)
+      // Employee BHTN is 1% of bhtnBase (same as employer BHTN 1%); Employer BHXH=17.5%, BHYT=3%, KPCĐ=2% share the BHXH/BHYT base (22.5% total)
+      const totalEmployerBhtnVnd = Math.min(totalEmployerAll, totalEmployeeBhtnVnd);
+      const employerNonBhtn = Math.max(0, totalEmployerAll - totalEmployerBhtnVnd);
+      const totalEmployerBhxhVnd = Math.round((employerNonBhtn * 17.5) / 22.5);
+      const totalEmployerBhytVnd = Math.round((employerNonBhtn * 3.0) / 22.5);
       const totalEmployerKpcdVnd = Math.max(
         0,
-        totalEmployerAll - totalEmployerBhxhVnd - totalEmployerBhytVnd - totalEmployerBhtnVnd,
+        employerNonBhtn - totalEmployerBhxhVnd - totalEmployerBhytVnd,
       );
 
       const journal = buildVietnamPayrollAccountingJournal(standard, {

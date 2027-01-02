@@ -10,8 +10,9 @@ import { useWorkspace } from './WorkspaceProvider';
 import { SlideOverSheet } from './SlideOverSheet';
 
 export function EssWave2Cards() {
-  const { apiCtx, handleApiError } = useWorkspace();
+  const { apiCtx, bootstrap, handleApiError } = useWorkspace();
   const queryClient = useQueryClient();
+  const myEmployeeId = bootstrap?.actor.employeeId ?? null;
 
   const [signTarget, setSignTarget] = useState<any>(null);
   const [otpInput, setOtpInput] = useState('');
@@ -21,7 +22,7 @@ export function EssWave2Cards() {
   const [advAmount, setAdvAmount] = useState('');
   const [advReason, setAdvReason] = useState('');
 
-  const { data: envelopes = [] } = useQuery({
+  const { data: rawEnvelopes = [] } = useQuery({
     queryKey: ['ess-esign-envelopes', apiCtx.actorEmail],
     queryFn: () => apiRequest<any[]>('/api/v1/core-hr/esign-envelopes', apiCtx),
   });
@@ -31,8 +32,14 @@ export function EssWave2Cards() {
     queryFn: () => apiRequest<{ myEligibility: any; items: any[] }>('/api/v1/payroll/salary-advances', apiCtx),
   });
 
+  // Strictly scope ESS cards to the signed-in employee's own records (never mix colleagues for Admins/Managers)
+  const envelopes = myEmployeeId
+    ? rawEnvelopes.filter((env: any) => env.employeeId === myEmployeeId)
+    : [];
   const myEligibility = advData?.myEligibility;
-  const myAdvances = advData?.items ?? [];
+  const myAdvances = myEmployeeId
+    ? (advData?.items ?? []).filter((adv: any) => adv.employeeId === myEmployeeId)
+    : [];
 
   async function handleSendOtp(id: string) {
     setBusyOtp(true);
@@ -62,7 +69,11 @@ export function EssWave2Cards() {
       toast.success('Bạn đã ký điện tử OTP thành công!');
       setSignTarget(null);
       setOtpInput('');
-      await queryClient.invalidateQueries({ queryKey: ['ess-esign-envelopes'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ess-esign-envelopes'] }),
+        queryClient.invalidateQueries({ queryKey: ['esign-envelopes'] }),
+        queryClient.invalidateQueries({ queryKey: ['documents'] }),
+      ]);
     } catch (err) {
       handleApiError(err);
     } finally {
@@ -83,7 +94,10 @@ export function EssWave2Cards() {
       setAdvAmount('');
       setAdvReason('');
       setAdvanceSheetOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ['ess-salary-advances'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ess-salary-advances'] }),
+        queryClient.invalidateQueries({ queryKey: ['salary-advances'] }),
+      ]);
     } catch (err) {
       handleApiError(err);
     }

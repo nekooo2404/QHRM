@@ -88,7 +88,7 @@ export default function AttendancePage() {
     nightPremiumRate: 0.3,
   });
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ['attendance-summary', apiCtx.actorEmail, apiCtx.legalEntityId],
     queryFn: () => apiRequest<any>('/api/v1/attendance-leave/summary', apiCtx),
   });
@@ -103,6 +103,14 @@ export default function AttendancePage() {
     enabled: tab === 'shifts',
     queryFn: () => apiRequest<any[]>('/api/v1/attendance-leave/shifts', apiCtx),
   });
+
+  if (error) {
+    return (
+      <div className="apple-card p-6 text-sm" style={{ color: 'var(--status-danger)' }}>
+        {error instanceof Error ? error.message : 'Không thể tải dữ liệu chấm công.'}
+      </div>
+    );
+  }
 
   if (isLoading || !data) {
     return <TableSkeleton rows={6} />;
@@ -199,7 +207,9 @@ export default function AttendancePage() {
 
   async function handleAggregatePeriod(e: React.FormEvent) {
     e.preventDefault();
-    const targetLe = aggLeId || apiCtx.legalEntityId || legalEntities[0]?.id || '';
+    const scopedEntity =
+      apiCtx.legalEntityId && apiCtx.legalEntityId !== 'ALL' ? apiCtx.legalEntityId : '';
+    const targetLe = aggLeId || scopedEntity || legalEntities[0]?.id || '';
     if (!targetLe) return;
     try {
       const res = await apiRequest<{ aggregatedEmployees: number }>(

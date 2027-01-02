@@ -70,7 +70,7 @@ export function PayrollFormulasTab({ legalEntities }: { legalEntities: any[] }) 
   const [simResult, setSimResult] = useState<{ valid: boolean; valueVnd?: number; error?: string } | null>(null);
 
   const { data } = useQuery({
-    queryKey: ['payroll-formulas', apiCtx.actorEmail],
+    queryKey: ['payroll-formulas', apiCtx.actorEmail, apiCtx.legalEntityId],
     queryFn: () => apiRequest<any>('/api/v1/payroll/formulas', apiCtx),
   });
 
@@ -399,7 +399,7 @@ export function SalaryAdvancesTab() {
   const queryClient = useQueryClient();
 
   const { data } = useQuery({
-    queryKey: ['salary-advances', apiCtx.actorEmail],
+    queryKey: ['salary-advances', apiCtx.actorEmail, apiCtx.legalEntityId],
     queryFn: () => apiRequest<{ items: any[] }>('/api/v1/payroll/salary-advances', apiCtx),
   });
 

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  Award,
   CalendarClock,
   Clock,
   Globe,
@@ -89,6 +90,15 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
               icon: CalendarClock,
               keywords: 'cham cong duyet don nghi phep tang ca chot cong ca lam viec',
               run: () => go('/attendance'),
+            },
+            {
+              id: 'go-performance',
+              label: 'Đánh giá KPI & Thử việc 60 ngày',
+              hint: 'Kỳ KPI, xếp loại thưởng & tái ký HĐ chính thức',
+              group: 'Đi tới màn hình' as const,
+              icon: Award,
+              keywords: 'kpi danh gia thu viec 60 ngay xep loai thuong hieu suat',
+              run: () => go('/performance'),
             },
             {
               id: 'go-payroll',

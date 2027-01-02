@@ -564,15 +564,25 @@ export class AttendanceLeaveUseCases {
         throw new ForbiddenException(entitlement.guidedError);
       }
 
-      const workDate = this.resolveWorkDate(body.workDate);
-      const timeStr =
-        body.time ??
-        new Date().toLocaleTimeString('en-GB', {
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false,
-          timeZone: 'Asia/Ho_Chi_Minh',
-        });
+      const canBackdateAttendance =
+        actor.role === 'TENANT_ADMIN' ||
+        actor.role === 'PLATFORM_ADMIN' ||
+        actor.role === 'ENTITY_HR_ADMIN' ||
+        Boolean(actor.isCompanyOwner);
+      const vnTodayIso = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Ho_Chi_Minh',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+      const workDate = canBackdateAttendance && body.workDate ? this.resolveWorkDate(body.workDate) : vnTodayIso;
+      const serverTimeStr = new Date().toLocaleTimeString('en-GB', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+        timeZone: 'Asia/Ho_Chi_Minh',
+      });
+      const timeStr = canBackdateAttendance && body.time ? body.time : serverTimeStr;
 
       const targetEntityId = actor.legalEntityId ?? actor.allowedLegalEntityIds[0];
       await this.assertPeriodNotClosed(db, targetEntityId, workDate.slice(0, 7));
@@ -638,7 +648,7 @@ export class AttendanceLeaveUseCases {
           latitude: body.latitude,
           longitude: body.longitude,
           clientIp,
-          preferredLocationId: body.workLocationId ?? roster?.workLocationId ?? null,
+          preferredLocationId: roster?.workLocationId ?? body.workLocationId ?? null,
         },
       );
 
@@ -657,6 +667,12 @@ export class AttendanceLeaveUseCases {
         )
         .limit(1);
 
+      if (existing && body.mode === 'IN' && existing.checkInTime) {
+        throw new BadRequestException(
+          `Bạn đã chấm công vào lúc ${existing.checkInTime} hôm nay. Vui lòng chọn Chấm công ra (Check-Out) khi kết thúc ca.`,
+        );
+      }
+
       const entityManagers =
         locationCheck.verificationStatus === 'FLAGGED_OUT_OF_ZONE'
           ? await db
@@ -666,11 +682,17 @@ export class AttendanceLeaveUseCases {
           : [];
 
       if (!existing) {
-        const evalResult = evaluateDailyAttendance({
-          shift: activeShift,
-          checkInTime: timeStr,
-          checkOutTime: null,
-        });
+        const evalResult = activeShift.isNightShift
+          ? evaluateNightOrRotatingShift({
+              shift: activeShift,
+              checkInTime: timeStr,
+              checkOutTime: null,
+            })
+          : evaluateDailyAttendance({
+              shift: activeShift,
+              checkInTime: timeStr,
+              checkOutTime: null,
+            });
         const [created] = await db
           .insert(attendanceRecords)
           .values({
@@ -829,7 +851,9 @@ export class AttendanceLeaveUseCases {
     }
 
     const requestYear = Number(body.startDate.slice(0, 4));
-    const createdBundle = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const createdBundle = await this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      // Lock employee's leave_balances FOR UPDATE to prevent concurrent annual leave double-spend
+      await client.query(`SELECT id FROM leave_balances WHERE employee_id = $1 FOR UPDATE`, [actor.employeeId!]);
       const targetEntityId = actor.legalEntityId ?? actor.allowedLegalEntityIds[0];
       const [balances, rules, allEmps] = await Promise.all([
         db
@@ -973,7 +997,9 @@ export class AttendanceLeaveUseCases {
     body: { decision: 'APPROVE' | 'REJECT'; rejectionReason?: string },
     headers?: Record<string, string | string[] | undefined>,
   ) {
-    const decidedBundle = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const decidedBundle = await this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      // Lock approval request row FOR UPDATE to prevent concurrent double-approval / double-deduction
+      await client.query(`SELECT id FROM approval_requests WHERE id = $1 FOR UPDATE`, [requestId]);
       const [req] = await db
         .select()
         .from(approvalRequests)
@@ -981,6 +1007,10 @@ export class AttendanceLeaveUseCases {
         .limit(1);
       if (!req) {
         throw new BadRequestException('Không tìm thấy đơn yêu cầu.');
+      }
+
+      if (actor.employeeId && req.employeeId === actor.employeeId && !actor.isCompanyOwner) {
+        throw new ForbiddenException('Không thể tự phê duyệt đơn nghỉ phép / tăng ca / giải trình của chính mình.');
       }
 
       if (
@@ -1652,7 +1682,13 @@ export class AttendanceLeaveUseCases {
 
       for (const emp of entityEmps) {
         const empRecords = allRecords
-          .filter((r) => r.employeeId === emp.id && r.workDate.startsWith(body.period))
+          .filter(
+            (r) =>
+              r.employeeId === emp.id &&
+              r.workDate.startsWith(body.period) &&
+              // Exclude unapproved out-of-zone mobile punches until Manager/HR approves exception
+              r.verificationStatus !== 'FLAGGED_OUT_OF_ZONE',
+          )
           .map((r) => ({
             workDate: r.workDate,
             workedHours: Number(r.workedHours),
@@ -1792,7 +1828,7 @@ export class AttendanceLeaveUseCases {
       const pendingApprovalsCount = approvals.filter(
         (a) =>
           a.startDate.startsWith(periodRow.period) &&
-          (a.status === 'PENDING_MANAGER' || a.status === 'PENDING_HR'),
+          (a.status === 'PENDING_MANAGER' || a.status === 'PENDING_HR' || a.status === 'PENDING_ADMIN'),
       ).length;
 
       const decision = validateAttendancePeriodTransition({

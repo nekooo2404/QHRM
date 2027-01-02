@@ -33,6 +33,7 @@ describe('Production Fail-Fast Environment Guard', () => {
       NODE_ENV: 'production',
       SSO_MODE: 'live',
       DATABASE_URL: 'postgres://qhrm_app:Str0ng_Prod_P@ss!@pg.internal:5432/qhrm',
+      REDIS_URL: 'redis://:Str0ng_Redis_P@ss!@redis.internal:6379',
       VAULT_ADDR: 'https://vault.internal:8200',
       VAULT_TOKEN: 'hvs.real_approle_token_xyz',
       S3_ENDPOINT: 'https://s3.internal',
@@ -45,6 +46,8 @@ describe('Production Fail-Fast Environment Guard', () => {
       SSO_OAUTH_TOKEN_URL: 'https://sso.qtsgroup.vn/realms/platform/protocol/openid-connect/token',
       SSO_OAUTH_CLIENT_ID: 'qhrm-sync-client',
       SSO_OAUTH_CLIENT_SECRET: 'real_oauth_secret',
+      SSO_HMAC_SECRET: 'prod_hmac_signing_secret_256bit',
+      SESSION_SECRET: 'prod_session_encryption_secret_256bit',
       EMAIL_WEBHOOK_SECRET: 'whsec_real_signing_secret',
       CORS_ORIGINS: 'https://hrm.qtsgroup.vn',
     });

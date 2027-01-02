@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ShieldAlert, Send, X, CheckCircle2 } from 'lucide-react';
 import type { GuidedAccessRequestError } from '@qhrm/shared';
@@ -15,6 +15,19 @@ export function GuidedAccessModal({ error, onClose, onSubmit }: Props) {
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!error) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    };
+  }, [error, onClose]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -23,7 +36,7 @@ export function GuidedAccessModal({ error, onClose, onSubmit }: Props) {
     try {
       await onSubmit(reason.trim());
       setSubmitted(true);
-      setTimeout(() => {
+      closeTimerRef.current = setTimeout(() => {
         setSubmitted(false);
         setReason('');
         onClose();
@@ -46,6 +59,9 @@ export function GuidedAccessModal({ error, onClose, onSubmit }: Props) {
           onClick={onClose}
         >
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Yêu cầu cấp quyền truy cập"
             className="apple-sheet w-full max-w-md rounded-2xl p-6"
             initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
