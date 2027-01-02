@@ -18,9 +18,11 @@
   --surface-tabbar: rgba(255, 255, 255, 0.88);
   --surface-scrim: rgba(15, 23, 42, 0.36);
 
-  /* Theme-aware subtle architectural grid for login stage */
+  /* Theme-aware subtle architectural stage tokens for login hero */
   --stage-bg: #f6f7f9;
   --stage-grid-line: rgba(15, 23, 42, 0.045);
+  --stage-veil: rgba(244, 247, 251, 0.82);
+  --stage-veil-mid: rgba(244, 247, 251, 0.36);
 
   /* High-contrast ink tokens (>= 4.5:1 on light surfaces) */
   --ink-primary: #0f172a;
@@ -75,8 +77,10 @@
   --surface-tabbar: rgba(19, 24, 34, 0.90);
   --surface-scrim: rgba(0, 0, 0, 0.62);
 
-  --stage-bg: #0f141e;
+  --stage-bg: #0b101b;
   --stage-grid-line: rgba(255, 255, 255, 0.045);
+  --stage-veil: rgba(11, 16, 27, 0.82);
+  --stage-veil-mid: rgba(11, 16, 27, 0.34);
 
   --ink-primary: #f1f5f9;
   --ink-secondary: #94a3b8;

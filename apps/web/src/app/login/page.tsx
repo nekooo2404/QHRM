@@ -21,37 +21,50 @@ function LoginContent() {
     >
       {/* Left Minimal Theme-Aware Editorial Panel (Desktop) */}
       <section
-        className="stage-grid hidden flex-col justify-between border-r p-10 xl:p-14 lg:flex"
-        style={{ borderColor: 'var(--border-hairline)' }}
+        className="relative hidden flex-col justify-between overflow-hidden border-r p-10 xl:p-14 lg:flex"
+        style={{
+          background: 'var(--stage-bg)',
+          borderColor: 'var(--border-hairline)',
+        }}
       >
-        <div>
+        {/* Bespoke Light & Dark Liquid Glass architectural artwork */}
+        <img
+          src="/images/login-hero-light.jpg"
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-right transition-opacity duration-500"
+          style={{ opacity: dark ? 0 : 1 }}
+        />
+        <img
+          src="/images/login-hero-dark.jpg"
+          alt=""
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover object-right transition-opacity duration-500"
+          style={{ opacity: dark ? 1 : 0 }}
+        />
+        {/* Soft left-side readability veil so headline stays razor-sharp at any viewport width */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(96deg, var(--stage-veil) 0%, var(--stage-veil-mid) 50%, transparent 86%)',
+          }}
+        />
+
+        <div className="relative z-10">
           <QHRMLogo size="md" subtitle="Quản trị Nhân sự & Tiền lương" />
         </div>
 
-        <div className="my-auto max-w-md space-y-5">
-          <h1 className="text-4xl font-bold leading-[1.15] tracking-[-0.03em] xl:text-[2.65rem]">
+        <div className="relative z-10 my-auto max-w-md">
+          <h1 className="text-4xl font-bold leading-[1.14] tracking-[-0.03em] xl:text-[2.75rem]">
             Nhân sự rõ ràng.
             <br />
             Tiền lương chuẩn xác.
           </h1>
-          <div className="flex flex-wrap gap-2">
-            {['Chấm công', 'Nghỉ phép', 'Tiền lương', 'Hồ sơ'].map((tag) => (
-              <span
-                key={tag}
-                className="rounded-full px-3 py-1 text-xs font-medium"
-                style={{
-                  background: 'var(--surface-elevated)',
-                  color: 'var(--ink-secondary)',
-                  boxShadow: 'var(--shadow-card)',
-                }}
-              >
-                {tag}
-              </span>
-            ))}
-          </div>
         </div>
 
-        <p className="text-xs" style={{ color: 'var(--ink-tertiary)' }}>
+        <p className="relative z-10 text-xs" style={{ color: 'var(--ink-tertiary)' }}>
           © {new Date().getFullYear()} QTS Group
         </p>
       </section>
