@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  SESSION_COOKIE,
-  cookieSecurityOptions,
+  clearSessionCookie,
   getAuthMode,
+  readSessionCookie,
   refreshOidcSession,
-  sealCookiePayload,
-  unsealCookiePayload,
-  type OidcSessionPayload,
+  writeSessionCookie,
 } from '@/lib/oidc-server';
 
 export async function GET(req: NextRequest) {
@@ -20,7 +18,7 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  let session = unsealCookiePayload<OidcSessionPayload>(req.cookies.get(SESSION_COOKIE)?.value);
+  let session = readSessionCookie(req);
   if (!session) {
     return NextResponse.json({ authMode: 'oidc', authenticated: false, user: null });
   }
@@ -30,7 +28,7 @@ export async function GET(req: NextRequest) {
     const next = await refreshOidcSession(session);
     if (!next) {
       const expiredRes = NextResponse.json({ authMode: 'oidc', authenticated: false, user: null });
-      expiredRes.cookies.delete(SESSION_COOKIE);
+      clearSessionCookie(expiredRes, req.cookies.getAll());
       return expiredRes;
     }
     session = next;
@@ -50,7 +48,7 @@ export async function GET(req: NextRequest) {
   });
 
   if (refreshed) {
-    res.cookies.set(SESSION_COOKIE, sealCookiePayload(session), cookieSecurityOptions(8 * 3600));
+    writeSessionCookie(res, session, req.cookies.getAll());
   }
   return res;
 }

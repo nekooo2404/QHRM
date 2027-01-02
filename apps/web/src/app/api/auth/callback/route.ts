@@ -1,14 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   OIDC_TX_COOKIE,
-  SESSION_COOKIE,
-  cookieSecurityOptions,
   exchangeAuthorizationCode,
   getOidcConfig,
   getPublicAppOrigin,
   sanitizeReturnTo,
-  sealCookiePayload,
   unsealCookiePayload,
+  writeSessionCookie,
   type OidcTxPayload,
 } from '@/lib/oidc-server';
 
@@ -42,7 +40,7 @@ export async function GET(req: NextRequest) {
     const destination = new URL(sanitizeReturnTo(tx.returnTo), publicOrigin);
     const res = NextResponse.redirect(destination);
     res.cookies.delete(OIDC_TX_COOKIE);
-    res.cookies.set(SESSION_COOKIE, sealCookiePayload(session), cookieSecurityOptions(8 * 3600));
+    writeSessionCookie(res, session, req.cookies.getAll());
     return res;
   } catch (err) {
     loginUrl.searchParams.set(

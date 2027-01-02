@@ -1,16 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   OIDC_TX_COOKIE,
-  SESSION_COOKIE,
+  clearSessionCookie,
   getAuthMode,
   getOidcConfig,
-  unsealCookiePayload,
-  type OidcSessionPayload,
+  readSessionCookie,
 } from '@/lib/oidc-server';
 
 export async function POST(req: NextRequest) {
   const authMode = getAuthMode();
-  const session = unsealCookiePayload<OidcSessionPayload>(req.cookies.get(SESSION_COOKIE)?.value);
+  const session = readSessionCookie(req);
 
   let endSessionUrl: string | null = null;
   if (authMode === 'oidc') {
@@ -25,7 +24,7 @@ export async function POST(req: NextRequest) {
   }
 
   const res = NextResponse.json({ ok: true, endSessionUrl });
-  res.cookies.delete(SESSION_COOKIE);
+  clearSessionCookie(res, req.cookies.getAll());
   res.cookies.delete(OIDC_TX_COOKIE);
   return res;
 }

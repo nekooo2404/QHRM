@@ -1,10 +1,14 @@
+import type { NextRequest, NextResponse } from 'next/server';
 import {
   derivePkceChallenge,
   deriveSessionKey,
+  findCookieChunkNames,
   generatePkceVerifier,
   generateRandomState,
+  joinCookieChunks,
   sanitizeReturnTo,
   sealEncryptedPayload,
+  splitCookieChunks,
   unsealEncryptedPayload,
 } from '@qhrm/shared';
 
@@ -107,6 +111,41 @@ export function sealCookiePayload<T>(payload: T): string {
 
 export function unsealCookiePayload<T>(sealed: string | undefined): T | null {
   return unsealEncryptedPayload<T>(sealed, getSessionEncryptionKey());
+}
+
+export function readSessionCookie(req: NextRequest): OidcSessionPayload | null {
+  const joined = joinCookieChunks(SESSION_COOKIE, req.cookies.getAll());
+  return unsealCookiePayload<OidcSessionPayload>(joined);
+}
+
+export function writeSessionCookie(
+  res: NextResponse,
+  session: OidcSessionPayload,
+  existingCookies: ReadonlyArray<{ name: string }> = [],
+  maxAgeSeconds = 8 * 3600,
+): void {
+  const sealed = sealCookiePayload(session);
+  const chunks = splitCookieChunks(SESSION_COOKIE, sealed);
+  const nextNames = new Set(chunks.map((c) => c.name));
+  // Clear any legacy single cookie or stale higher-indexed chunks
+  for (const staleName of findCookieChunkNames(SESSION_COOKIE, existingCookies)) {
+    if (!nextNames.has(staleName)) {
+      res.cookies.delete(staleName);
+    }
+  }
+  const opts = cookieSecurityOptions(maxAgeSeconds);
+  for (const chunk of chunks) {
+    res.cookies.set(chunk.name, chunk.value, opts);
+  }
+}
+
+export function clearSessionCookie(
+  res: NextResponse,
+  existingCookies: ReadonlyArray<{ name: string }> = [],
+): void {
+  for (const name of findCookieChunkNames(SESSION_COOKIE, existingCookies)) {
+    res.cookies.delete(name);
+  }
 }
 
 export function decodeJwtClaimsUnverified(jwt: string): Record<string, unknown> {

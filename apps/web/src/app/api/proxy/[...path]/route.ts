@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  SESSION_COOKIE,
-  cookieSecurityOptions,
+  clearSessionCookie,
   getAuthMode,
   getInternalApiBase,
+  readSessionCookie,
   refreshOidcSession,
-  sealCookiePayload,
-  unsealCookiePayload,
+  writeSessionCookie,
   type OidcSessionPayload,
 } from '@/lib/oidc-server';
 
 /**
  * Next.js BFF API Proxy (`/api/proxy/*` -> `${INTERNAL_API_URL}/api/*`):
- * - In `oidc` / production mode: decrypts the HttpOnly `qhrm_session` cookie,
+ * - In `oidc` / production mode: decrypts the HttpOnly `qhrm_session` cookie (single or chunked),
  *   auto-refreshes expiring tokens via Keycloak, and attaches `Authorization: Bearer <jwt>`.
  *   Never allows browser JS to see raw access/refresh tokens or spoof `x-actor-email`.
  * - In non-production `local` mode: forwards `x-actor-email` for local dev convenience.
@@ -38,7 +37,7 @@ async function proxyHandler(
   let refreshedSession: OidcSessionPayload | null = null;
 
   if (authMode === 'oidc') {
-    let session = unsealCookiePayload<OidcSessionPayload>(req.cookies.get(SESSION_COOKIE)?.value);
+    let session = readSessionCookie(req);
     if (!session) {
       return NextResponse.json(
         { code: 'UNAUTHORIZED', message: 'Phiên đăng nhập SSO chưa tồn tại hoặc đã hết hạn.' },
@@ -52,7 +51,7 @@ async function proxyHandler(
           { code: 'UNAUTHORIZED', message: 'Phiên đăng nhập SSO đã hết hạn, vui lòng đăng nhập lại.' },
           { status: 401 },
         );
-        res.cookies.delete(SESSION_COOKIE);
+        clearSessionCookie(res, req.cookies.getAll());
         return res;
       }
       session = next;
@@ -93,11 +92,7 @@ async function proxyHandler(
   });
 
   if (refreshedSession) {
-    res.cookies.set(
-      SESSION_COOKIE,
-      sealCookiePayload(refreshedSession),
-      cookieSecurityOptions(8 * 3600),
-    );
+    writeSessionCookie(res, refreshedSession, req.cookies.getAll());
   }
   return res;
 }
