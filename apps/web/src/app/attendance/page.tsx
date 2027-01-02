@@ -4,7 +4,9 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  BellRing,
   CalendarDays,
+  CalendarRange,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -12,6 +14,7 @@ import {
   FileSpreadsheet,
   Lock,
   Mail,
+  MapPin,
   Pencil,
   Plus,
   RefreshCw,
@@ -28,6 +31,10 @@ import { SlideOverSheet } from '@/components/SlideOverSheet';
 import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
+import {
+  ShiftRosterMatrixTab,
+  WorkLocationsTab,
+} from '@/components/AttendanceWave1Tabs';
 
 const REQUEST_TYPE_LABELS: Record<string, string> = {
   LEAVE: 'Nghỉ phép',
@@ -43,8 +50,9 @@ export default function AttendancePage() {
   const queryClient = useQueryClient();
   const legalEntities = bootstrap?.legalEntities ?? [];
 
-  const [tab, setTab] = useState<'daily' | 'periods' | 'shifts'>('daily');
+  const [tab, setTab] = useState<'daily' | 'roster' | 'locations' | 'periods' | 'shifts'>('daily');
   const [showHolidays, setShowHolidays] = useState(false);
+  const [sendingReminders, setSendingReminders] = useState(false);
 
   // Slide-over sheets
   const [importSheetOpen, setImportSheetOpen] = useState(false);
@@ -103,8 +111,42 @@ export default function AttendancePage() {
   const periods = periodsData ?? [];
   const shifts = shiftsData ?? [];
   const pendingApprovals = (data.approvals ?? []).filter(
-    (r: any) => r.status === 'PENDING_MANAGER' || r.status === 'PENDING_HR',
+    (r: any) =>
+      r.status === 'PENDING_MANAGER' || r.status === 'PENDING_HR' || r.status === 'PENDING_ADMIN',
   );
+
+  async function handleApproveFlagged(recordId: string) {
+    try {
+      await apiRequest(`/api/v1/attendance-leave/records/${recordId}/approve-exception`, apiCtx, {
+        method: 'POST',
+        body: JSON.stringify({ note: 'Đã xác nhận ngoại lệ chấm công' }),
+      });
+      toast.success('Đã duyệt hợp lệ lượt chấm công ngoài vùng.');
+      await queryClient.invalidateQueries({ queryKey: ['attendance-summary'] });
+    } catch (err) {
+      handleApiError(err);
+    }
+  }
+
+  async function handleSendReminders() {
+    setSendingReminders(true);
+    try {
+      const res = await apiRequest<{ remindedCount: number; workDate: string }>(
+        `/api/v1/attendance-leave/send-reminders?workDate=${encodeURIComponent(data.activeWorkDate)}`,
+        apiCtx,
+        { method: 'POST' },
+      );
+      if (res.remindedCount === 0) {
+        toast.info(`Ngày ${res.workDate} không có nhân viên nào quên chấm công.`);
+      } else {
+        toast.success(`Đã gửi nhắc chấm công (In-App + Email) tới ${res.remindedCount} nhân viên.`);
+      }
+    } catch (err) {
+      handleApiError(err);
+    } finally {
+      setSendingReminders(false);
+    }
+  }
 
   function openNewShiftSheet() {
     setShiftEditingId(null);
@@ -328,10 +370,15 @@ export default function AttendancePage() {
             badgeTone: 'warning',
             icon: Clock,
           },
+          { id: 'roster', label: 'Bảng phân ca', icon: CalendarRange },
+          { id: 'locations', label: 'Địa điểm chấm công', icon: MapPin },
           { id: 'periods', label: 'Chốt công tháng', count: periods.length, icon: Lock },
           { id: 'shifts', label: 'Ca làm việc', icon: SlidersHorizontal },
         ]}
       />
+
+      {tab === 'roster' && <ShiftRosterMatrixTab legalEntities={legalEntities} />}
+      {tab === 'locations' && <WorkLocationsTab legalEntities={legalEntities} />}
 
       {/* TAB 1: Daily Operations & Approvals */}
       {tab === 'daily' && (
@@ -391,7 +438,10 @@ export default function AttendancePage() {
             ) : (
               <div className="grid gap-3 md:grid-cols-2">
                 {data.approvals.map((req: any) => {
-                  const isPending = req.status === 'PENDING_MANAGER' || req.status === 'PENDING_HR';
+                  const isPending =
+                    req.status === 'PENDING_MANAGER' ||
+                    req.status === 'PENDING_HR' ||
+                    req.status === 'PENDING_ADMIN';
                   return (
                     <div key={req.id} className="apple-card flex flex-col justify-between gap-3 p-5">
                       <div>
@@ -438,6 +488,16 @@ export default function AttendancePage() {
                 <Clock className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
                 <h2 className="text-sm font-semibold">Bảng chấm công ngày {data.activeWorkDate}</h2>
               </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={sendingReminders}
+                  onClick={() => void handleSendReminders()}
+                  className="btn-secondary min-h-[34px] px-3 py-1 text-xs"
+                >
+                  <BellRing className="h-3.5 w-3.5" style={{ color: 'var(--status-warning)' }} />
+                  {sendingReminders ? 'Đang nhắc...' : 'Nhắc quên chấm công'}
+                </button>
               {data.publicHolidays?.length > 0 && (
                 <button
                   type="button"
@@ -450,6 +510,7 @@ export default function AttendancePage() {
                   <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showHolidays ? 'rotate-180' : ''}`} />
                 </button>
               )}
+              </div>
             </div>
 
             {showHolidays && data.publicHolidays?.length > 0 && (
@@ -494,7 +555,35 @@ export default function AttendancePage() {
                         {r.otNightHours > 0 ? ` · ${r.otNightHours}h đêm` : ''}
                       </td>
                       <td className="px-5 py-3">
-                        <StatusPill status={r.status} />
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <StatusPill status={r.status} />
+                          {r.verificationStatus === 'FLAGGED_OUT_OF_ZONE' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleApproveFlagged(r.id)}
+                              title={r.verificationReason ?? 'Ngoài vùng chấm công'}
+                              className="pressable inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+                              style={{
+                                background: 'var(--status-warning-bg)',
+                                color: 'var(--status-warning)',
+                              }}
+                            >
+                              <MapPin className="h-3 w-3" />
+                              Ngoài vùng · Duyệt
+                            </button>
+                          )}
+                          {r.verificationStatus === 'APPROVED_EXCEPTION' && (
+                            <span
+                              className="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                              style={{
+                                background: 'var(--status-success-bg)',
+                                color: 'var(--status-success)',
+                              }}
+                            >
+                              Đã duyệt ngoại lệ
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -966,6 +1055,7 @@ function StatusPill({ status }: { status: string }) {
     PENDING_MANAGER: { bg: 'var(--status-warning-bg)', color: 'var(--status-warning)', label: 'Chờ quản lý' },
     PENDING_CONFIRMATION: { bg: 'var(--status-warning-bg)', color: 'var(--status-warning)', label: 'Chờ xác nhận' },
     PENDING_HR: { bg: 'var(--accent-soft)', color: 'var(--accent-primary)', label: 'Chờ nhân sự' },
+    PENDING_ADMIN: { bg: 'var(--accent-soft)', color: 'var(--accent-primary)', label: 'Chờ lãnh đạo' },
     MISSING_CHECKOUT: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger)', label: 'Quên chấm ra' },
     CLAIMED: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger)', label: 'Có phản hồi' },
     REJECTED: { bg: 'var(--status-danger-bg)', color: 'var(--status-danger)', label: 'Từ chối' },

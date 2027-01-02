@@ -89,11 +89,37 @@ export default function EssPage() {
   async function handleCheck(mode: 'IN' | 'OUT') {
     setBusyCheck(true);
     try {
-      await apiRequest('/api/v1/attendance-leave/check-in', apiCtx, {
-        method: 'POST',
-        body: JSON.stringify({ mode }),
-      });
-      toast.success(mode === 'IN' ? 'Đã chấm công vào thành công!' : 'Đã chấm công ra. Chúc bạn buổi tối vui vẻ!');
+      // Mobile PWA Geofence check-in (GPS + IP only — strictly NO Selfie!)
+      let latitude: number | undefined;
+      let longitude: number | undefined;
+      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+        const pos = await new Promise<GeolocationPosition | null>((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            (p) => resolve(p),
+            () => resolve(null),
+            { enableHighAccuracy: true, timeout: 4_500, maximumAge: 60_000 },
+          );
+        });
+        if (pos) {
+          latitude = pos.coords.latitude;
+          longitude = pos.coords.longitude;
+        }
+      }
+      const rec = await apiRequest<{ verificationStatus?: string; verificationReason?: string }>(
+        '/api/v1/attendance-leave/check-in',
+        apiCtx,
+        {
+          method: 'POST',
+          body: JSON.stringify({ mode, latitude, longitude }),
+        },
+      );
+      if (rec?.verificationStatus === 'FLAGGED_OUT_OF_ZONE') {
+        toast.warning(rec.verificationReason ?? 'Đã ghi nhận chấm công ngoài vùng — chờ quản lý duyệt ngoại lệ.');
+      } else {
+        toast.success(
+          mode === 'IN' ? 'Đã chấm công vào thành công!' : 'Đã chấm công ra. Chúc bạn buổi tối vui vẻ!',
+        );
+      }
       await queryClient.invalidateQueries({ queryKey: ['ess-attendance'] });
     } catch (err) {
       handleApiError(err);
@@ -179,7 +205,23 @@ export default function EssPage() {
               </div>
               <p className="mt-1 text-xs capitalize" style={{ color: 'var(--ink-tertiary)' }}>
                 {liveDate}
+                {attendance.myTodayShift
+                  ? ` · Ca ${attendance.myTodayShift.code} (${attendance.myTodayShift.startTime}–${attendance.myTodayShift.endTime})`
+                  : ''}
               </p>
+              {myToday?.verificationReason && (
+                <p
+                  className="mt-1 text-[11px] font-medium"
+                  style={{
+                    color:
+                      myToday.verificationStatus === 'FLAGGED_OUT_OF_ZONE'
+                        ? 'var(--status-warning)'
+                        : 'var(--status-success)',
+                  }}
+                >
+                  {myToday.verificationReason}
+                </p>
+              )}
             </div>
             <div className="flex items-center gap-2.5">
               <span className="tabular-nums text-2xl font-bold tracking-[-0.03em]">

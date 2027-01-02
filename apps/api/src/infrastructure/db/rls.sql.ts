@@ -27,4 +27,13 @@ export const TENANT_SCOPED_TABLES = [
   'vn_public_holidays',
   'attendance_periods',
   'payroll_adjustments',
+  'rbac_roles',
+  'employee_role_assignments',
+  'approval_delegations',
+  'approval_workflow_rules',
+  'notifications',
+  'notification_channel_configs',
+  'push_subscriptions',
+  'work_locations',
+  'shift_roster_assignments',
 ] as const;

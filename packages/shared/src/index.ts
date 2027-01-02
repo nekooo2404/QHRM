@@ -44,7 +44,19 @@ export type Permission =
   | 'policy:manage'
   | 'sso_sync:manage';
 
-export type HrmModuleCode = 'CORE_HR' | 'ATTENDANCE_LEAVE' | 'PAYROLL' | 'MULTI_ENTITY';
+export type HrmModuleCode =
+  | 'CORE_HR'
+  | 'ATTENDANCE_LEAVE'
+  | 'PAYROLL'
+  | 'MULTI_ENTITY'
+  | 'MOBILE_ATTENDANCE'
+  | 'LIFECYCLE_DOCS'
+  | 'WORKFLOW_NOTIFICATIONS'
+  | 'FLEX_PAYROLL'
+  | 'ANALYTICS'
+  | 'PERFORMANCE_KPI'
+  | 'HARDWARE_ADMS'
+  | 'AI_ASSISTANT';
 
 export type SubscriptionState = 'ACTIVE' | 'GRACE_PERIOD' | 'READ_ONLY' | 'SUSPENDED';
 
@@ -115,7 +127,44 @@ export type AttendanceConfirmationStatus =
 export type PayslipPasswordRule = 'CCCD' | 'PHONE' | 'EMPLOYEE_CODE' | 'CUSTOM_PREFIX_CCCD';
 export type EmailDeliveryStatus = 'QUEUED' | 'SENT' | 'FAILED' | 'BOUNCED';
 export type LeaveCategory = 'ANNUAL_PAID' | 'UNPAID' | 'SICK' | 'MATERNITY' | 'WEDDING_BEREAVEMENT';
-export type ApprovalStatus = 'PENDING_MANAGER' | 'PENDING_HR' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+export type ApprovalStatus =
+  | 'PENDING_MANAGER'
+  | 'PENDING_HR'
+  | 'PENDING_ADMIN'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'CANCELLED';
+
+export type ApprovalStepApproverType =
+  | 'LINE_MANAGER'
+  | 'ENTITY_HR_ADMIN'
+  | 'PAYROLL_ADMIN'
+  | 'TENANT_ADMIN'
+  | 'SPECIFIC_EMPLOYEE';
+
+export interface ApprovalWorkflowStep {
+  approverType: ApprovalStepApproverType;
+  approverEmployeeId?: string;
+  label?: string;
+}
+
+export interface ApprovalDecisionEntry {
+  stepIndex: number;
+  approverType: ApprovalStepApproverType;
+  decidedByEmail: string;
+  decidedByName: string;
+  decision: 'APPROVE' | 'REJECT';
+  comment?: string;
+  decidedAt: string;
+}
+
+export type NotificationCategory = 'APPROVAL' | 'ATTENDANCE' | 'PAYROLL' | 'SYSTEM';
+export type NotificationChannelType = 'ZALO_ZNS' | 'TELEGRAM' | 'SLACK' | 'MS_TEAMS';
+export type CheckInVerificationStatus =
+  | 'VERIFIED'
+  | 'FLAGGED_OUT_OF_ZONE'
+  | 'APPROVED_EXCEPTION'
+  | 'REMOTE';
 export type OutboxStatus = 'PENDING' | 'SENT' | 'RETRYING' | 'DLQ';
 export type VietnamWageRegion = 'I' | 'II' | 'III' | 'IV';
 export type AttendancePeriodStatus = 'OPEN' | 'CLOSED' | 'REOPENED';
@@ -487,4 +536,98 @@ export const createPayrollAdjustmentSchema = z.object({
   taxTreatment: z.enum(['TAXABLE', 'NON_TAXABLE']).default('TAXABLE'),
   amountVnd: z.coerce.number().int().positive().max(2_000_000_000),
   reason: z.string().trim().min(3).max(500),
+});
+
+// ============================================================================
+// Wave 1: Dynamic Approval Workflows, Notification Hub, Mobile Geofence & Roster
+// ============================================================================
+
+export const approvalStepSchema = z.object({
+  approverType: z.enum([
+    'LINE_MANAGER',
+    'ENTITY_HR_ADMIN',
+    'PAYROLL_ADMIN',
+    'TENANT_ADMIN',
+    'SPECIFIC_EMPLOYEE',
+  ]),
+  approverEmployeeId: z.string().uuid().optional(),
+  label: z.string().trim().max(100).optional(),
+});
+
+export const createApprovalWorkflowRuleSchema = z.object({
+  legalEntityId: z.string().uuid().nullable().optional(),
+  requestType: approvalRequestTypeSchema,
+  name: z.string().trim().min(2).max(160),
+  priority: z.coerce.number().int().min(0).max(1000).default(10),
+  minDaysOrHours: z.coerce.number().min(0).max(1000).nullable().optional(),
+  maxDaysOrHours: z.coerce.number().min(0).max(1000).nullable().optional(),
+  leaveCategory: leaveCategorySchema.nullable().optional(),
+  steps: z.array(approvalStepSchema).min(1).max(5),
+  active: z.boolean().default(true),
+});
+
+export const updateApprovalWorkflowRuleSchema = createApprovalWorkflowRuleSchema.partial();
+
+export const notificationChannelTypeSchema = z.enum([
+  'ZALO_ZNS',
+  'TELEGRAM',
+  'SLACK',
+  'MS_TEAMS',
+]);
+
+export const upsertNotificationChannelSchema = z.object({
+  enabled: z.boolean(),
+  endpointUrl: z.string().trim().url().max(500).nullable().optional(),
+  secretToken: z.string().trim().max(500).nullable().optional(),
+  config: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const smtpTestSchema = z.object({
+  toEmail: z.string().trim().email().max(180),
+});
+
+export const webPushSubscriptionSchema = z.object({
+  endpoint: z.string().trim().url().max(1000),
+  keys: z.object({
+    p256dh: z.string().trim().min(8).max(500),
+    auth: z.string().trim().min(8).max(500),
+  }),
+});
+
+export const createWorkLocationSchema = z.object({
+  legalEntityId: z.string().uuid(),
+  code: z.string().trim().min(2).max(48),
+  name: z.string().trim().min(2).max(160),
+  address: z.string().trim().max(300).optional(),
+  latitude: z.coerce.number().min(-90).max(90).nullable().optional(),
+  longitude: z.coerce.number().min(-180).max(180).nullable().optional(),
+  radiusMeters: z.coerce.number().int().min(10).max(10_000).default(150),
+  allowedIps: z.array(z.string().trim().min(3).max(64)).max(50).default([]),
+  requireGps: z.boolean().default(true),
+  requireOfficeIp: z.boolean().default(false),
+  allowOutOfZoneFlagged: z.boolean().default(true),
+  active: z.boolean().default(true),
+});
+
+export const updateWorkLocationSchema = createWorkLocationSchema
+  .omit({ legalEntityId: true })
+  .partial();
+
+export const mobileCheckInSchema = z.object({
+  mode: z.enum(['IN', 'OUT']).optional(),
+  workDate: z.string().regex(isoDateRegex).optional(),
+  time: z.string().regex(hhmmRegex).optional(),
+  latitude: z.coerce.number().min(-90).max(90).nullable().optional(),
+  longitude: z.coerce.number().min(-180).max(180).nullable().optional(),
+  workLocationId: z.string().uuid().nullable().optional(),
+  note: z.string().trim().max(300).optional(),
+});
+
+export const bulkShiftRosterAssignSchema = z.object({
+  legalEntityId: z.string().uuid(),
+  employeeIds: z.array(z.string().uuid()).min(1).max(200),
+  dates: z.array(z.string().regex(isoDateRegex)).min(1).max(62),
+  shiftId: z.string().uuid(),
+  workLocationId: z.string().uuid().nullable().optional(),
+  note: z.string().trim().max(240).optional(),
 });

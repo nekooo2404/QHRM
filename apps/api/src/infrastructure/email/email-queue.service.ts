@@ -25,9 +25,9 @@ import {
 
 export interface EnqueueEmailJobPayload {
   enterpriseId: string;
-  dispatchLogId: string;
+  dispatchLogId?: string;
   idempotencyKey: string;
-  emailType: 'ATTENDANCE_CONFIRMATION' | 'PAYSLIP_PDF';
+  emailType: 'ATTENDANCE_CONFIRMATION' | 'PAYSLIP_PDF' | 'NOTIFICATION';
   recipientEmail: string;
   subject: string;
   bodyText: string;
@@ -112,6 +112,15 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
 
   getProviderName(): string {
     return this.provider.providerName;
+  }
+
+  async sendDirectImmediate(req: {
+    to: string;
+    subject: string;
+    text: string;
+    idempotencyKey: string;
+  }): Promise<{ provider: string; messageId: string }> {
+    return this.provider.send(req);
   }
 
   async enqueue(job: EnqueueEmailJobPayload): Promise<{ mode: 'bullmq' | 'async-fallback'; jobId: string }> {
@@ -218,33 +227,37 @@ export class EmailQueueService implements OnModuleInit, OnModuleDestroy {
         attachments,
       });
 
-      await this.dbService.withTenantTx(job.enterpriseId, async (db) => {
-        await db
-          .update(emailDispatchLogs)
-          .set({
-            status: 'SENT',
-            attempts: attempt,
-            provider: result.provider,
-            providerMessageId: result.messageId,
-            lastError: null,
-            sentAt: new Date(),
-            updatedAt: new Date(),
-          })
-          .where(eq(emailDispatchLogs.id, job.dispatchLogId));
-      });
+      if (job.dispatchLogId) {
+        await this.dbService.withTenantTx(job.enterpriseId, async (db) => {
+          await db
+            .update(emailDispatchLogs)
+            .set({
+              status: 'SENT',
+              attempts: attempt,
+              provider: result.provider,
+              providerMessageId: result.messageId,
+              lastError: null,
+              sentAt: new Date(),
+              updatedAt: new Date(),
+            })
+            .where(eq(emailDispatchLogs.id, job.dispatchLogId!));
+        });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      await this.dbService.withTenantTx(job.enterpriseId, async (db) => {
-        await db
-          .update(emailDispatchLogs)
-          .set({
-            status: 'FAILED',
-            attempts: attempt,
-            lastError: message.slice(0, 500),
-            updatedAt: new Date(),
-          })
-          .where(eq(emailDispatchLogs.id, job.dispatchLogId));
-      });
+      if (job.dispatchLogId) {
+        await this.dbService.withTenantTx(job.enterpriseId, async (db) => {
+          await db
+            .update(emailDispatchLogs)
+            .set({
+              status: 'FAILED',
+              attempts: attempt,
+              lastError: message.slice(0, 500),
+              updatedAt: new Date(),
+            })
+            .where(eq(emailDispatchLogs.id, job.dispatchLogId!));
+        });
+      }
       if (this.redisHealthy) {
         throw err; // Let BullMQ schedule exponential retry
       }

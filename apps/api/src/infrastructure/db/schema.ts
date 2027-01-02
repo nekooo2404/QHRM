@@ -171,6 +171,18 @@ export const attendanceRecords = pgTable('attendance_records', {
   otHolidayHours: numeric('ot_holiday_hours', { precision: 5, scale: 2 }).notNull().default('0.00'),
   otNightHours: numeric('ot_night_hours', { precision: 5, scale: 2 }).notNull().default('0.00'),
   status: varchar('status', { length: 24 }).notNull().default('PRESENT'),
+  workLocationId: uuid('work_location_id'),
+  checkInLat: numeric('check_in_lat', { precision: 10, scale: 7 }),
+  checkInLng: numeric('check_in_lng', { precision: 10, scale: 7 }),
+  checkInDistanceM: integer('check_in_distance_m'),
+  checkInIp: varchar('check_in_ip', { length: 64 }),
+  checkOutLat: numeric('check_out_lat', { precision: 10, scale: 7 }),
+  checkOutLng: numeric('check_out_lng', { precision: 10, scale: 7 }),
+  checkOutDistanceM: integer('check_out_distance_m'),
+  checkOutIp: varchar('check_out_ip', { length: 64 }),
+  verificationStatus: varchar('verification_status', { length: 32 }).notNull().default('VERIFIED'),
+  verificationReason: text('verification_reason'),
+  flaggedApprovedBy: varchar('flagged_approved_by', { length: 180 }),
   note: text('note'),
   updatedBy: varchar('updated_by', { length: 180 }),
 });
@@ -232,8 +244,10 @@ export const approvalRequests = pgTable('approval_requests', {
   daysOrHours: numeric('days_or_hours', { precision: 5, scale: 2 }).notNull(),
   reason: text('reason').notNull(),
   status: varchar('status', { length: 24 }).notNull().default('PENDING_MANAGER'),
-  stepsJson: jsonb('steps_json').$type<Array<'LINE_MANAGER' | 'ENTITY_HR_ADMIN'>>().notNull(),
+  stepsJson: jsonb('steps_json').$type<Array<string | { approverType: string; approverEmployeeId?: string; label?: string }>>().notNull(),
   currentStepIndex: integer('current_step_index').notNull().default(0),
+  workflowRuleId: uuid('workflow_rule_id'),
+  decisionHistoryJson: jsonb('decision_history_json').$type<Array<Record<string, unknown>>>().notNull().default([]),
   managerDecidedBy: varchar('manager_decided_by', { length: 180 }),
   hrDecidedBy: varchar('hr_decided_by', { length: 180 }),
   rejectionReason: text('rejection_reason'),
@@ -457,4 +471,98 @@ export const approvalDelegations = pgTable('approval_delegations', {
   reason: text('reason').notNull(),
   active: boolean('active').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ============================================================================
+// Wave 1 Tables: Dynamic Approval Workflows, Notification Hub, Geofence & Roster
+// ============================================================================
+
+export const approvalWorkflowRules = pgTable('approval_workflow_rules', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').references(() => legalEntities.id, { onDelete: 'cascade' }),
+  requestType: varchar('request_type', { length: 32 }).notNull(),
+  name: varchar('name', { length: 160 }).notNull(),
+  priority: integer('priority').notNull().default(10),
+  minDaysOrHours: numeric('min_days_or_hours', { precision: 6, scale: 2 }),
+  maxDaysOrHours: numeric('max_days_or_hours', { precision: 6, scale: 2 }),
+  leaveCategory: varchar('leave_category', { length: 32 }),
+  stepsJson: jsonb('steps_json').$type<Array<{ approverType: string; approverEmployeeId?: string; label?: string }>>().notNull().default([]),
+  active: boolean('active').notNull().default(true),
+  createdBy: varchar('created_by', { length: 180 }).notNull().default('system'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const notifications = pgTable('notifications', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  recipientEmployeeId: uuid('recipient_employee_id').references(() => employees.id, { onDelete: 'cascade' }),
+  recipientEmail: varchar('recipient_email', { length: 180 }).notNull(),
+  category: varchar('category', { length: 32 }).notNull().default('SYSTEM'),
+  title: varchar('title', { length: 200 }).notNull(),
+  body: text('body').notNull(),
+  actionUrl: varchar('action_url', { length: 255 }),
+  resourceType: varchar('resource_type', { length: 64 }),
+  resourceId: varchar('resource_id', { length: 128 }),
+  isRead: boolean('is_read').notNull().default(false),
+  readAt: timestamp('read_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const notificationChannelConfigs = pgTable('notification_channel_configs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  channelType: varchar('channel_type', { length: 32 }).notNull(),
+  enabled: boolean('enabled').notNull().default(false),
+  endpointUrl: text('endpoint_url'),
+  secretToken: text('secret_token'),
+  configJson: jsonb('config_json').$type<Record<string, unknown>>().notNull().default({}),
+  updatedBy: varchar('updated_by', { length: 180 }).notNull().default('system'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const pushSubscriptions = pgTable('push_subscriptions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').references(() => employees.id, { onDelete: 'cascade' }),
+  userEmail: varchar('user_email', { length: 180 }).notNull(),
+  endpoint: text('endpoint').notNull(),
+  p256dh: text('p256dh').notNull(),
+  authKey: text('auth_key').notNull(),
+  userAgent: text('user_agent'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const workLocations = pgTable('work_locations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'cascade' }),
+  code: varchar('code', { length: 48 }).notNull(),
+  name: varchar('name', { length: 160 }).notNull(),
+  address: text('address'),
+  latitude: numeric('latitude', { precision: 10, scale: 7 }),
+  longitude: numeric('longitude', { precision: 10, scale: 7 }),
+  radiusMeters: integer('radius_meters').notNull().default(150),
+  allowedIpsJson: jsonb('allowed_ips_json').$type<string[]>().notNull().default([]),
+  requireGps: boolean('require_gps').notNull().default(true),
+  requireOfficeIp: boolean('require_office_ip').notNull().default(false),
+  allowOutOfZoneFlagged: boolean('allow_out_of_zone_flagged').notNull().default(true),
+  active: boolean('active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const shiftRosterAssignments = pgTable('shift_roster_assignments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  shiftId: uuid('shift_id').notNull().references(() => workShifts.id, { onDelete: 'cascade' }),
+  workLocationId: uuid('work_location_id').references(() => workLocations.id, { onDelete: 'set null' }),
+  workDate: date('work_date').notNull(),
+  note: text('note'),
+  assignedBy: varchar('assigned_by', { length: 180 }).notNull().default('system'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

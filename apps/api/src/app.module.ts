@@ -5,6 +5,7 @@ import { DatabaseService } from './infrastructure/db/database.service';
 import { ObjectStorageService } from './infrastructure/storage/object-storage.service';
 import { VaultKmsService } from './infrastructure/storage/vault-kms.service';
 import { EmailQueueService } from './infrastructure/email/email-queue.service';
+import { NotificationHubService } from './infrastructure/notifications/notification-hub.service';
 import { ActorResolverService } from './contexts/iam/infrastructure/actor-resolver.service';
 import { OidcJwtAuthGuard } from './contexts/iam/infrastructure/oidc-jwt-auth.guard';
 import { SsoOutboxWorkerService } from './contexts/iam/infrastructure/sso-outbox-worker.service';
@@ -13,6 +14,7 @@ import { SSO_INTEGRATION_PORT } from './contexts/iam/application/sso-integration
 import { LiveSsoAdapter, LocalDevSsoAdapter } from './contexts/iam/infrastructure/sso-adapters';
 import { IamController } from './contexts/iam/presentation/iam.controller';
 import { InternalSsoController } from './contexts/iam/presentation/internal-sso.controller';
+import { NotificationsController } from './contexts/iam/presentation/notifications.controller';
 import { RbacController } from './contexts/iam/presentation/rbac.controller';
 import { HealthzController } from './contexts/iam/presentation/healthz.controller';
 import { DocumentPageRendererService } from './contexts/core-hr/infrastructure/document-page-renderer.service';
@@ -20,6 +22,7 @@ import { CoreHrUseCases } from './contexts/core-hr/application/core-hr.use-cases
 import { CoreHrController } from './contexts/core-hr/presentation/core-hr.controller';
 import { AttendanceExcelImporterService } from './contexts/attendance-leave/infrastructure/attendance-excel-importer.service';
 import { AttendanceLeaveUseCases } from './contexts/attendance-leave/application/attendance-leave.use-cases';
+import { Wave1OperationsUseCases } from './contexts/attendance-leave/application/wave1-operations.use-cases';
 import { AttendanceLeaveController } from './contexts/attendance-leave/presentation/attendance-leave.controller';
 import { VietnamExcelReportsService } from './contexts/payroll/infrastructure/vietnam-excel-reports.service';
 import { PayrollUseCases } from './contexts/payroll/application/payroll.use-cases';
@@ -39,6 +42,7 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
     HealthzController,
     IamController,
     InternalSsoController,
+    NotificationsController,
     RbacController,
     CoreHrController,
     AttendanceLeaveController,
@@ -49,6 +53,7 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
     ObjectStorageService,
     VaultKmsService,
     EmailQueueService,
+    NotificationHubService,
     ActorResolverService,
     SsoOutboxWorkerService,
     SsoEntitlementSyncService,
@@ -57,6 +62,7 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
     VietnamExcelReportsService,
     CoreHrUseCases,
     AttendanceLeaveUseCases,
+    Wave1OperationsUseCases,
     PayrollUseCases,
     {
       provide: SSO_INTEGRATION_PORT,

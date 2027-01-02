@@ -4,8 +4,10 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  Bell,
   Building2,
   FolderTree,
+  GitBranch,
   Lock,
   Pencil,
   Plus,
@@ -24,11 +26,15 @@ import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
 import { RbacAccessTab } from '@/components/RbacAccessTab';
+import {
+  NotificationChannelsTab,
+  WorkflowRulesTab,
+} from '@/components/WorkflowNotificationSettingsTabs';
 
 export default function SettingsPage() {
   const { apiCtx, bootstrap, handleApiError } = useWorkspace();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<'org' | 'rbac' | 'policy' | 'system'>('org');
+  const [tab, setTab] = useState<'org' | 'rbac' | 'workflows' | 'notifications' | 'policy' | 'system'>('org');
 
   // Slide-over sheets
   const [leSheetOpen, setLeSheetOpen] = useState(false);
@@ -339,12 +345,16 @@ export default function SettingsPage() {
         items={[
           { id: 'org', label: 'Công ty & Phòng ban', icon: Building2 },
           { id: 'rbac', label: 'Phân quyền & Vai trò', icon: UserCheck },
+          { id: 'workflows', label: 'Luồng phê duyệt', icon: GitBranch },
+          { id: 'notifications', label: 'Kênh thông báo', icon: Bell },
           { id: 'policy', label: 'Bảo hiểm & Thuế', icon: Scale },
           { id: 'system', label: 'Hệ thống & Bảo mật (IT)', icon: Shield },
         ]}
       />
 
       {tab === 'rbac' && <RbacAccessTab />}
+      {tab === 'workflows' && <WorkflowRulesTab entities={entities} />}
+      {tab === 'notifications' && <NotificationChannelsTab />}
 
       {/* TAB 1: Companies & Departments */}
       {tab === 'org' && (

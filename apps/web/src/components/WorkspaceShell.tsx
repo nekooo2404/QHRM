@@ -27,6 +27,7 @@ import { ROLE_LABELS } from '@/lib/format';
 import { useWorkspace } from './WorkspaceProvider';
 import { GuidedAccessModal } from './GuidedAccessModal';
 import { CommandPalette } from './CommandPalette';
+import { NotificationBell } from './NotificationBell';
 import { QHRMLogo } from './QHRMLogo';
 
 export function WorkspaceShell({ children }: { children: ReactNode }) {
@@ -326,6 +327,8 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
               <Globe className="h-3.5 w-3.5" />
               {locale.toUpperCase()}
             </button>
+
+            <NotificationBell />
 
             <button
               type="button"

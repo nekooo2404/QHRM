@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { and, desc, eq } from 'drizzle-orm';
 import type {
+  ApprovalDecisionEntry,
   ApprovalRequestType,
   AttendancePeriodStatus,
   LeaveCategory,
@@ -13,8 +14,10 @@ import type {
 } from '@qhrm/shared';
 import { DatabaseService } from '../../../infrastructure/db/database.service';
 import { EmailQueueService } from '../../../infrastructure/email/email-queue.service';
+import { NotificationHubService } from '../../../infrastructure/notifications/notification-hub.service';
 import {
   approvalRequests,
+  approvalWorkflowRules,
   attendanceConfirmations,
   attendancePeriods,
   attendanceRecords,
@@ -22,6 +25,8 @@ import {
   employees,
   leaveBalances,
   legalEntities,
+  shiftRosterAssignments,
+  workLocations,
   workShifts,
 } from '../../../infrastructure/db/schema';
 import type { QhrmDb } from '../../../infrastructure/db/database.service';
@@ -31,8 +36,13 @@ import { evaluateEntitlementCeiling } from '../../iam/domain/entitlement-guard';
 import {
   buildPersonalAttendanceEmail,
   evaluateDailyAttendance,
-  resolveApprovalChain,
 } from '../domain/attendance-and-leave';
+import {
+  advanceApprovalWorkflow,
+  evaluateApprovalWorkflow,
+  normalizeWorkflowSteps,
+} from '../domain/approval-workflow-engine';
+import { verifyCheckInLocation } from '../domain/mobile-geofence';
 import {
   aggregateMonthlyEmployeeAttendance,
   validateAttendancePeriodTransition,
@@ -52,6 +62,7 @@ export class AttendanceLeaveUseCases {
     @Inject(ActorResolverService) private readonly actorResolver: ActorResolverService,
     @Inject(EmailQueueService) private readonly emailQueue: EmailQueueService,
     @Inject(AttendanceExcelImporterService) private readonly excelImporter: AttendanceExcelImporterService,
+    @Inject(NotificationHubService) private readonly notificationHub: NotificationHubService,
   ) {}
 
   private async resolveEntityShift(
@@ -193,13 +204,41 @@ export class AttendanceLeaveUseCases {
       const myTodayRow = allAttendance.find(
         (a) => a.employeeId === actor.employeeId && a.workDate === activeWorkDate,
       );
+      const [myTodayRoster] = actor.employeeId
+        ? await db
+            .select()
+            .from(shiftRosterAssignments)
+            .where(
+              and(
+                eq(shiftRosterAssignments.employeeId, actor.employeeId),
+                eq(shiftRosterAssignments.workDate, activeWorkDate),
+              ),
+            )
+            .limit(1)
+        : [];
+      const [myRosterShift] = myTodayRoster
+        ? await db.select().from(workShifts).where(eq(workShifts.id, myTodayRoster.shiftId)).limit(1)
+        : [];
       const myToday = myTodayRow
         ? {
+            id: myTodayRow.id,
             workDate: myTodayRow.workDate,
             checkInTime: myTodayRow.checkInTime,
             checkOutTime: myTodayRow.checkOutTime,
             workedHours: Number(myTodayRow.workedHours),
             status: myTodayRow.status,
+            verificationStatus: myTodayRow.verificationStatus,
+            verificationReason: myTodayRow.verificationReason,
+            checkInDistanceM: myTodayRow.checkInDistanceM,
+          }
+        : null;
+      const myTodayShift = myRosterShift
+        ? {
+            code: myRosterShift.code,
+            name: myRosterShift.name,
+            startTime: myRosterShift.startTime,
+            endTime: myRosterShift.endTime,
+            workLocationId: myTodayRoster?.workLocationId ?? null,
           }
         : null;
 
@@ -252,14 +291,24 @@ export class AttendanceLeaveUseCases {
         attendanceEmails,
         myBalance,
         myToday,
+        myTodayShift,
         closeBrief: {
           period: activePeriod,
           totalEmployees: scopedEmps.length,
           anomaliesCount: records.filter(
-            (r) => r.status === 'MISSING_CHECKOUT' || r.status === 'LATE',
+            (r) =>
+              r.status === 'MISSING_CHECKOUT' ||
+              r.status === 'LATE' ||
+              r.verificationStatus === 'FLAGGED_OUT_OF_ZONE',
+          ).length,
+          flaggedOutOfZoneCount: records.filter(
+            (r) => r.verificationStatus === 'FLAGGED_OUT_OF_ZONE',
           ).length,
           pendingApprovalsCount: approvals.filter(
-            (a) => a.status === 'PENDING_MANAGER' || a.status === 'PENDING_HR',
+            (a) =>
+              a.status === 'PENDING_MANAGER' ||
+              a.status === 'PENDING_HR' ||
+              a.status === 'PENDING_ADMIN',
           ).length,
           approvedEarlyLateCount,
           confirmedCount: confirmations.filter((c) => c.status === 'CONFIRMED').length,
@@ -480,12 +529,28 @@ export class AttendanceLeaveUseCases {
     });
   }
 
+  private extractClientIp(headers?: Record<string, string | string[] | undefined>): string | null {
+    const xff = headers?.['x-forwarded-for'] ?? headers?.['x-real-ip'];
+    if (Array.isArray(xff)) return xff[0]?.split(',')[0]?.trim() ?? null;
+    if (typeof xff === 'string') return xff.split(',')[0]?.trim() ?? null;
+    return null;
+  }
+
   async checkInOut(
     actor: RequestContextActor,
-    body: { time?: string; workDate?: string; mode?: 'IN' | 'OUT' },
+    body: {
+      time?: string;
+      workDate?: string;
+      mode?: 'IN' | 'OUT';
+      latitude?: number | null;
+      longitude?: number | null;
+      workLocationId?: string | null;
+      note?: string;
+    },
     headers?: Record<string, string | string[] | undefined>,
   ) {
-    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const clientIp = this.extractClientIp(headers);
+    const out = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const snapshot = await this.actorResolver.getEntitlementSnapshot(db, actor.enterpriseId);
       const entitlement = evaluateEntitlementCeiling({
         snapshot,
@@ -502,11 +567,84 @@ export class AttendanceLeaveUseCases {
       const workDate = this.resolveWorkDate(body.workDate);
       const timeStr =
         body.time ??
-        new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+        new Date().toLocaleTimeString('en-GB', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+          timeZone: 'Asia/Ho_Chi_Minh',
+        });
 
       const targetEntityId = actor.legalEntityId ?? actor.allowedLegalEntityIds[0];
       await this.assertPeriodNotClosed(db, targetEntityId, workDate.slice(0, 7));
-      const activeShift = await this.resolveEntityShift(db, targetEntityId);
+
+      // Prefer employee's Shift Roster assignment for workDate; fallback to entity default shift
+      const [roster] = actor.employeeId
+        ? await db
+            .select()
+            .from(shiftRosterAssignments)
+            .where(
+              and(
+                eq(shiftRosterAssignments.employeeId, actor.employeeId),
+                eq(shiftRosterAssignments.workDate, workDate),
+              ),
+            )
+            .limit(1)
+        : [];
+
+      let activeShift: NightOrRotatingShiftConfig & { id: string | null };
+      if (roster) {
+        const [rShift] = await db
+          .select()
+          .from(workShifts)
+          .where(eq(workShifts.id, roster.shiftId))
+          .limit(1);
+        activeShift = rShift
+          ? {
+              id: rShift.id,
+              code: rShift.code,
+              startTime: rShift.startTime,
+              endTime: rShift.endTime,
+              breakMinutes: rShift.breakMinutes,
+              graceMinutes: rShift.graceMinutes,
+              standardHours: Number(rShift.standardHours),
+              isNightShift: rShift.isNightShift,
+            }
+          : await this.resolveEntityShift(db, targetEntityId);
+      } else {
+        activeShift = await this.resolveEntityShift(db, targetEntityId);
+      }
+
+      // Verify Mobile PWA Geofence & Office IP (strictly NO Selfie per ADR-0006 Q9)
+      const entityLocations = await db
+        .select()
+        .from(workLocations)
+        .where(eq(workLocations.legalEntityId, targetEntityId));
+
+      const locationCheck = verifyCheckInLocation(
+        entityLocations.map((l) => ({
+          id: l.id,
+          code: l.code,
+          name: l.name,
+          latitude: l.latitude !== null ? Number(l.latitude) : null,
+          longitude: l.longitude !== null ? Number(l.longitude) : null,
+          radiusMeters: l.radiusMeters,
+          allowedIps: l.allowedIpsJson,
+          requireGps: l.requireGps,
+          requireOfficeIp: l.requireOfficeIp,
+          allowOutOfZoneFlagged: l.allowOutOfZoneFlagged,
+          active: l.active,
+        })),
+        {
+          latitude: body.latitude,
+          longitude: body.longitude,
+          clientIp,
+          preferredLocationId: body.workLocationId ?? roster?.workLocationId ?? null,
+        },
+      );
+
+      if (!locationCheck.allowed) {
+        throw new BadRequestException(locationCheck.reason);
+      }
 
       const [existing] = await db
         .select()
@@ -518,6 +656,14 @@ export class AttendanceLeaveUseCases {
           ),
         )
         .limit(1);
+
+      const entityManagers =
+        locationCheck.verificationStatus === 'FLAGGED_OUT_OF_ZONE'
+          ? await db
+              .select({ id: employees.id, email: employees.email, role: employees.role })
+              .from(employees)
+              .where(eq(employees.legalEntityId, targetEntityId))
+          : [];
 
       if (!existing) {
         const evalResult = evaluateDailyAttendance({
@@ -533,13 +679,21 @@ export class AttendanceLeaveUseCases {
             employeeId: actor.employeeId!,
             workDate,
             shiftId: activeShift.id,
+            workLocationId: locationCheck.matchedLocationId,
             checkInTime: timeStr,
             checkOutTime: null,
             checkInAt: new Date(),
+            checkInLat: body.latitude != null ? String(body.latitude) : null,
+            checkInLng: body.longitude != null ? String(body.longitude) : null,
+            checkInDistanceM: locationCheck.distanceMeters,
+            checkInIp: clientIp,
+            verificationStatus: locationCheck.verificationStatus,
+            verificationReason: locationCheck.reason,
             workedHours: String(evalResult.workedHours),
             lateMinutes: evalResult.lateMinutes,
             earlyLeaveMinutes: evalResult.earlyLeaveMinutes,
             status: evalResult.status,
+            note: body.note ?? null,
             updatedBy: actor.email,
           })
           .returning();
@@ -549,10 +703,26 @@ export class AttendanceLeaveUseCases {
           'attendance:check_in',
           'attendance_records',
           created.id,
-          { workDate, timeStr, shiftCode: activeShift.code },
+          {
+            workDate,
+            timeStr,
+            shiftCode: activeShift.code,
+            verificationStatus: locationCheck.verificationStatus,
+            distanceMeters: locationCheck.distanceMeters,
+          },
           headers,
         );
-        return created;
+        return {
+          record: created,
+          flagged: locationCheck.verificationStatus === 'FLAGGED_OUT_OF_ZONE',
+          reason: locationCheck.reason,
+          managers: entityManagers.filter(
+            (m) =>
+              m.role === 'ENTITY_HR_ADMIN' ||
+              m.role === 'LINE_MANAGER' ||
+              m.role === 'TENANT_ADMIN',
+          ),
+        };
       }
 
       const evalResult = evaluateNightOrRotatingShift({
@@ -562,12 +732,25 @@ export class AttendanceLeaveUseCases {
       });
       const dateType = classifyWorkDateType(workDate);
       const otExtra = Math.max(0, evalResult.workedHours - activeShift.standardHours);
+      const nextVerificationStatus =
+        existing.verificationStatus === 'FLAGGED_OUT_OF_ZONE'
+          ? 'FLAGGED_OUT_OF_ZONE'
+          : locationCheck.verificationStatus;
 
       const [updated] = await db
         .update(attendanceRecords)
         .set({
           checkOutTime: body.mode === 'OUT' || existing.checkInTime ? timeStr : existing.checkOutTime,
           checkOutAt: new Date(),
+          checkOutLat: body.latitude != null ? String(body.latitude) : existing.checkOutLat,
+          checkOutLng: body.longitude != null ? String(body.longitude) : existing.checkOutLng,
+          checkOutDistanceM: locationCheck.distanceMeters ?? existing.checkOutDistanceM,
+          checkOutIp: clientIp ?? existing.checkOutIp,
+          verificationStatus: nextVerificationStatus,
+          verificationReason:
+            locationCheck.verificationStatus === 'FLAGGED_OUT_OF_ZONE'
+              ? locationCheck.reason
+              : existing.verificationReason,
           workedHours: String(evalResult.workedHours),
           lateMinutes: evalResult.lateMinutes,
           earlyLeaveMinutes: evalResult.earlyLeaveMinutes,
@@ -587,11 +770,46 @@ export class AttendanceLeaveUseCases {
         'attendance:check_out',
         'attendance_records',
         updated.id,
-        { workDate, timeStr, workedHours: evalResult.workedHours, nightHours: evalResult.nightHours },
+        {
+          workDate,
+          timeStr,
+          workedHours: evalResult.workedHours,
+          nightHours: evalResult.nightHours,
+          verificationStatus: nextVerificationStatus,
+        },
         headers,
       );
-      return updated;
+      return {
+        record: updated,
+        flagged: locationCheck.verificationStatus === 'FLAGGED_OUT_OF_ZONE',
+        reason: locationCheck.reason,
+        managers: entityManagers.filter(
+          (m) =>
+            m.role === 'ENTITY_HR_ADMIN' ||
+            m.role === 'LINE_MANAGER' ||
+            m.role === 'TENANT_ADMIN',
+        ),
+      };
     });
+
+    if (out.flagged && out.managers.length > 0) {
+      await this.notificationHub.notifyMany(
+        actor.enterpriseId,
+        out.managers.map((m) => ({ employeeId: m.id, email: m.email })),
+        {
+          category: 'ATTENDANCE',
+          title: `Chấm công ngoài vùng cần duyệt — ${actor.displayName}`,
+          body: `${actor.displayName} chấm công ngày ${out.record.workDate}: ${out.reason}`,
+          actionUrl: '/attendance',
+          resourceType: 'attendance_records',
+          resourceId: out.record.id,
+          sendEmail: false,
+          broadcastWebhooks: true,
+        },
+      );
+    }
+
+    return out.record;
   }
 
   async submitApprovalRequest(
@@ -611,12 +829,17 @@ export class AttendanceLeaveUseCases {
     }
 
     const requestYear = Number(body.startDate.slice(0, 4));
-    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
-      const balances = await db
-        .select()
-        .from(leaveBalances)
-        .where(eq(leaveBalances.employeeId, actor.employeeId!))
-        .orderBy(desc(leaveBalances.year));
+    const createdBundle = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+      const targetEntityId = actor.legalEntityId ?? actor.allowedLegalEntityIds[0];
+      const [balances, rules, allEmps] = await Promise.all([
+        db
+          .select()
+          .from(leaveBalances)
+          .where(eq(leaveBalances.employeeId, actor.employeeId!))
+          .orderBy(desc(leaveBalances.year)),
+        db.select().from(approvalWorkflowRules),
+        db.select().from(employees),
+      ]);
       const bal = balances.find((b) => b.year === requestYear) ?? balances[0];
 
       const available = bal
@@ -627,21 +850,37 @@ export class AttendanceLeaveUseCases {
           Number(bal.pendingDays)
         : 12;
 
-      const chain = resolveApprovalChain({
-        requestType: body.requestType,
-        leaveCategory: body.leaveCategory,
-        daysOrHours: Number(body.daysOrHours),
-        availableAnnualLeaveDays: available,
-      });
-      if (!chain.valid) {
-        throw new BadRequestException(chain.reason);
+      const workflow = evaluateApprovalWorkflow(
+        rules.map((r) => ({
+          id: r.id,
+          legalEntityId: r.legalEntityId,
+          requestType: r.requestType as ApprovalRequestType,
+          name: r.name,
+          priority: r.priority,
+          minDaysOrHours: r.minDaysOrHours !== null ? Number(r.minDaysOrHours) : null,
+          maxDaysOrHours: r.maxDaysOrHours !== null ? Number(r.maxDaysOrHours) : null,
+          leaveCategory: (r.leaveCategory as LeaveCategory | null) ?? null,
+          steps: normalizeWorkflowSteps(r.stepsJson),
+          active: r.active,
+        })),
+        {
+          legalEntityId: targetEntityId,
+          requestType: body.requestType,
+          leaveCategory: body.leaveCategory,
+          daysOrHours: Number(body.daysOrHours),
+          availableAnnualLeaveDays: available,
+        },
+      );
+
+      if (!workflow.valid) {
+        throw new BadRequestException(workflow.reason);
       }
 
       const [req] = await db
         .insert(approvalRequests)
         .values({
           enterpriseId: actor.enterpriseId,
-          legalEntityId: actor.legalEntityId ?? actor.allowedLegalEntityIds[0],
+          legalEntityId: targetEntityId,
           employeeId: actor.employeeId!,
           requestType: body.requestType,
           leaveCategory: body.leaveCategory ?? null,
@@ -649,9 +888,11 @@ export class AttendanceLeaveUseCases {
           endDate: body.endDate,
           daysOrHours: String(Number(body.daysOrHours)),
           reason: body.reason,
-          status: 'PENDING_MANAGER',
-          stepsJson: chain.steps,
+          status: workflow.initialStatus,
+          stepsJson: workflow.steps,
           currentStepIndex: 0,
+          workflowRuleId: workflow.matchedRuleId,
+          decisionHistoryJson: [],
         })
         .returning();
 
@@ -668,17 +909,63 @@ export class AttendanceLeaveUseCases {
         'approval_request:submit',
         'approval_requests',
         req.id,
-        { requestType: body.requestType, daysOrHours: body.daysOrHours },
+        {
+          requestType: body.requestType,
+          daysOrHours: body.daysOrHours,
+          workflowRuleName: workflow.matchedRuleName,
+          stepCount: workflow.steps.length,
+        },
         headers,
       );
-      return req;
+
+      const firstStep = workflow.steps[0];
+      const approvers = allEmps.filter((e) => {
+        if (e.status !== 'ACTIVE' || e.id === actor.employeeId) return false;
+        if (firstStep.approverType === 'SPECIFIC_EMPLOYEE') {
+          return e.id === firstStep.approverEmployeeId;
+        }
+        if (firstStep.approverType === 'TENANT_ADMIN') return e.role === 'TENANT_ADMIN';
+        if (firstStep.approverType === 'PAYROLL_ADMIN') {
+          return e.role === 'PAYROLL_ADMIN' && e.legalEntityId === targetEntityId;
+        }
+        if (firstStep.approverType === 'ENTITY_HR_ADMIN') {
+          return e.role === 'ENTITY_HR_ADMIN' && e.legalEntityId === targetEntityId;
+        }
+        return (
+          (e.role === 'LINE_MANAGER' && e.departmentId === actor.departmentId) ||
+          (e.role === 'ENTITY_HR_ADMIN' && e.legalEntityId === targetEntityId)
+        );
+      });
+
+      return { req, approvers };
     });
+
+    if (createdBundle.approvers.length > 0) {
+      await this.notificationHub.notifyMany(
+        actor.enterpriseId,
+        createdBundle.approvers.map((a) => ({ employeeId: a.id, email: a.email })),
+        {
+          category: 'APPROVAL',
+          title: `Đơn cần duyệt từ ${actor.displayName} (${body.requestType})`,
+          body: `${actor.displayName} gửi đơn ${body.requestType} (${body.daysOrHours} ngày/giờ, ${body.startDate} → ${body.endDate}): ${body.reason}`,
+          actionUrl: '/attendance',
+          resourceType: 'approval_requests',
+          resourceId: createdBundle.req.id,
+          sendEmail: true,
+          broadcastWebhooks: true,
+        },
+      );
+    }
+
+    return createdBundle.req;
   }
 
   /**
-   * Hardened state-guarded & step-role-checked approval decision:
+   * Hardened dynamic N-step approval decision engine:
    * - Rejects re-deciding finalized requests (APPROVED / REJECTED / CANCELLED)
-   * - Enforces step owner: PENDING_MANAGER -> LINE_MANAGER/TENANT_ADMIN; PENDING_HR -> ENTITY_HR_ADMIN/TENANT_ADMIN
+   * - Evaluates step-level authorization across LINE_MANAGER (+ delegations), ENTITY_HR_ADMIN,
+   *   PAYROLL_ADMIN, TENANT_ADMIN, and SPECIFIC_EMPLOYEE
+   * - Records immutable per-step decision history and notifies next approver or requester
    */
   async decideApprovalRequest(
     actor: RequestContextActor,
@@ -686,7 +973,7 @@ export class AttendanceLeaveUseCases {
     body: { decision: 'APPROVE' | 'REJECT'; rejectionReason?: string },
     headers?: Record<string, string | string[] | undefined>,
   ) {
-    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
+    const decidedBundle = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const [req] = await db
         .select()
         .from(approvalRequests)
@@ -696,20 +983,14 @@ export class AttendanceLeaveUseCases {
         throw new BadRequestException('Không tìm thấy đơn yêu cầu.');
       }
 
-      if (req.status !== 'PENDING_MANAGER' && req.status !== 'PENDING_HR') {
+      if (
+        req.status !== 'PENDING_MANAGER' &&
+        req.status !== 'PENDING_HR' &&
+        req.status !== 'PENDING_ADMIN'
+      ) {
         throw new BadRequestException(
           `Đơn đã được xử lý xong (${req.status}), không thể duyệt/từ chối lại.`,
         );
-      }
-
-      // Step-level role enforcement
-      if (req.status === 'PENDING_HR' && actor.role === 'LINE_MANAGER') {
-        throw new ForbiddenException({
-          code: 'FORBIDDEN_SCOPE',
-          message: 'Bước phê duyệt cấp 2 (PENDING_HR) yêu cầu vai trò ENTITY_HR_ADMIN hoặc TENANT_ADMIN.',
-          action: 'leave:approve_hr_step',
-          routeTo: 'COMPANY_OWNER',
-        });
       }
 
       const [emp] = await db
@@ -718,13 +999,26 @@ export class AttendanceLeaveUseCases {
         .where(eq(employees.id, req.employeeId))
         .limit(1);
 
-      const auth = authorizeAction(actor, 'leave:approve', {
-        enterpriseId: actor.enterpriseId,
-        legalEntityId: req.legalEntityId,
-        departmentId: emp?.departmentId ?? null,
+      const steps = normalizeWorkflowSteps(req.stepsJson);
+      const existingHistory = (req.decisionHistoryJson ?? []) as unknown as ApprovalDecisionEntry[];
+      const transition = advanceApprovalWorkflow({
+        steps,
+        currentStepIndex: req.currentStepIndex,
+        existingHistory,
+        decision: body.decision,
+        comment: body.rejectionReason,
+        actor,
+        targetLegalEntityId: req.legalEntityId,
+        targetDepartmentId: emp?.departmentId ?? null,
       });
-      if (!auth.allowed) {
-        throw new ForbiddenException(auth.guidedError);
+
+      if (!transition.allowed) {
+        throw new ForbiddenException({
+          code: 'FORBIDDEN_SCOPE',
+          message: transition.reason,
+          action: 'leave:approve',
+          routeTo: 'COMPANY_OWNER',
+        });
       }
 
       const reqYear = Number(req.startDate.slice(0, 4));
@@ -736,11 +1030,12 @@ export class AttendanceLeaveUseCases {
       const bal = balances.find((b) => b.year === reqYear) ?? balances[0];
       const daysOrHours = Number(req.daysOrHours);
 
-      if (body.decision === 'REJECT') {
+      if (transition.nextStatus === 'REJECTED') {
         const [rejected] = await db
           .update(approvalRequests)
           .set({
             status: 'REJECTED',
+            decisionHistoryJson: transition.history as unknown as Array<Record<string, unknown>>,
             rejectionReason: body.rejectionReason ?? 'Từ chối theo kế hoạch nhân sự',
           })
           .where(eq(approvalRequests.id, req.id))
@@ -759,19 +1054,21 @@ export class AttendanceLeaveUseCases {
           'approval_request:reject',
           'approval_requests',
           req.id,
-          { reason: body.rejectionReason },
+          { reason: body.rejectionReason, stepIndex: req.currentStepIndex },
           headers,
         );
-        return rejected;
+        return { updated: rejected, emp, nextApprovers: [] as Array<{ id: string; email: string }>, finalOutcome: 'REJECTED' as const };
       }
 
-      if (req.status === 'PENDING_MANAGER' && req.stepsJson.length > 1) {
+      if (transition.nextStep) {
         const [escalated] = await db
           .update(approvalRequests)
           .set({
-            managerDecidedBy: actor.email,
-            currentStepIndex: 1,
-            status: 'PENDING_HR',
+            managerDecidedBy: req.currentStepIndex === 0 ? actor.email : req.managerDecidedBy,
+            hrDecidedBy: req.status === 'PENDING_HR' ? actor.email : req.hrDecidedBy,
+            currentStepIndex: transition.nextStepIndex,
+            status: transition.nextStatus,
+            decisionHistoryJson: transition.history as unknown as Array<Record<string, unknown>>,
           })
           .where(eq(approvalRequests.id, req.id))
           .returning();
@@ -779,13 +1076,31 @@ export class AttendanceLeaveUseCases {
         await this.actorResolver.recordAudit(
           db,
           actor,
-          'approval_request:manager_approve',
+          'approval_request:step_approve',
           'approval_requests',
           req.id,
-          {},
+          { nextStepIndex: transition.nextStepIndex, nextStatus: transition.nextStatus },
           headers,
         );
-        return escalated;
+
+        const allEmps = await db.select().from(employees);
+        const nextStep = transition.nextStep;
+        const nextApprovers = allEmps
+          .filter((e) => {
+            if (e.status !== 'ACTIVE' || e.id === req.employeeId) return false;
+            if (nextStep.approverType === 'SPECIFIC_EMPLOYEE') return e.id === nextStep.approverEmployeeId;
+            if (nextStep.approverType === 'TENANT_ADMIN') return e.role === 'TENANT_ADMIN';
+            if (nextStep.approverType === 'PAYROLL_ADMIN') {
+              return e.role === 'PAYROLL_ADMIN' && e.legalEntityId === req.legalEntityId;
+            }
+            if (nextStep.approverType === 'ENTITY_HR_ADMIN') {
+              return e.role === 'ENTITY_HR_ADMIN' && e.legalEntityId === req.legalEntityId;
+            }
+            return e.role === 'LINE_MANAGER' && e.departmentId === emp?.departmentId;
+          })
+          .map((e) => ({ id: e.id, email: e.email }));
+
+        return { updated: escalated, emp, nextApprovers, finalOutcome: 'ESCALATED' as const };
       }
 
       const [approved] = await db
@@ -794,6 +1109,7 @@ export class AttendanceLeaveUseCases {
           status: 'APPROVED',
           managerDecidedBy: req.status === 'PENDING_MANAGER' ? actor.email : req.managerDecidedBy,
           hrDecidedBy: req.status === 'PENDING_HR' ? actor.email : req.hrDecidedBy,
+          decisionHistoryJson: transition.history as unknown as Array<Record<string, unknown>>,
         })
         .where(eq(approvalRequests.id, req.id))
         .returning();
@@ -829,15 +1145,22 @@ export class AttendanceLeaveUseCases {
       }
 
       if (req.requestType === 'ATTENDANCE_CLAIM') {
-        await db
-          .update(attendanceConfirmations)
-          .set({ status: 'RESOLVED' })
+        const [conf] = await db
+          .select()
+          .from(attendanceConfirmations)
           .where(
             and(
               eq(attendanceConfirmations.employeeId, req.employeeId),
               eq(attendanceConfirmations.period, period),
             ),
-          );
+          )
+          .limit(1);
+        if (conf) {
+          await db
+            .update(attendanceConfirmations)
+            .set({ status: 'RESOLVED' })
+            .where(eq(attendanceConfirmations.id, conf.id));
+        }
       }
 
       await this.actorResolver.recordAudit(
@@ -846,11 +1169,49 @@ export class AttendanceLeaveUseCases {
         'approval_request:approve',
         'approval_requests',
         req.id,
-        { requestType: req.requestType },
+        { requestType: req.requestType, daysOrHours },
         headers,
       );
-      return approved;
+      return { updated: approved, emp, nextApprovers: [] as Array<{ id: string; email: string }>, finalOutcome: 'APPROVED' as const };
     });
+
+    if (decidedBundle.finalOutcome === 'ESCALATED' && decidedBundle.nextApprovers.length > 0) {
+      await this.notificationHub.notifyMany(
+        actor.enterpriseId,
+        decidedBundle.nextApprovers.map((a) => ({ employeeId: a.id, email: a.email })),
+        {
+          category: 'APPROVAL',
+          title: `Đơn chuyển cấp duyệt tiếp theo (${decidedBundle.updated.requestType})`,
+          body: `${actor.displayName} đã duyệt bước trước cho đơn của ${decidedBundle.emp ? `${decidedBundle.emp.lastName} ${decidedBundle.emp.firstName}` : 'nhân viên'}. Vui lòng vào QHRM duyệt bước tiếp theo.`,
+          actionUrl: '/attendance',
+          resourceType: 'approval_requests',
+          resourceId: decidedBundle.updated.id,
+          sendEmail: true,
+          broadcastWebhooks: true,
+        },
+      );
+    } else if (decidedBundle.emp) {
+      const approved = decidedBundle.finalOutcome === 'APPROVED';
+      await this.notificationHub.notifyMany(
+        actor.enterpriseId,
+        [{ employeeId: decidedBundle.emp.id, email: decidedBundle.emp.email }],
+        {
+          category: 'APPROVAL',
+          title: approved
+            ? `Đơn ${decidedBundle.updated.requestType} đã được phê duyệt`
+            : `Đơn ${decidedBundle.updated.requestType} đã bị từ chối`,
+          body: approved
+            ? `${actor.displayName} đã phê duyệt đơn ngày ${decidedBundle.updated.startDate} → ${decidedBundle.updated.endDate}.`
+            : `${actor.displayName} đã từ chối đơn ngày ${decidedBundle.updated.startDate}: ${decidedBundle.updated.rejectionReason ?? ''}`,
+          actionUrl: '/ess',
+          resourceType: 'approval_requests',
+          resourceId: decidedBundle.updated.id,
+          sendEmail: true,
+        },
+      );
+    }
+
+    return decidedBundle.updated;
   }
 
   async importAttendanceExcel(
