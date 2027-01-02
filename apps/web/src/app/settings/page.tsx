@@ -187,6 +187,7 @@ export default function SettingsPage() {
   }
 
   async function handleDeleteLegalEntity(id: string) {
+    if (!window.confirm('Bạn có chắc muốn xóa công ty thành viên này? Thao tác không thể hoàn tác.')) return;
     try {
       await apiRequest(`/api/v1/core-hr/legal-entities/${id}`, apiCtx, { method: 'DELETE' });
       toast.success('Đã xóa công ty thành viên.');

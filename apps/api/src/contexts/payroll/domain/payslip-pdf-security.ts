@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import PDFDocument from 'pdfkit';
 import type { PayslipPasswordRule } from '@qhrm/shared';
@@ -134,6 +135,9 @@ export interface PayslipPdfInput {
   overtimePayVnd?: number;
   taxableAllowanceVnd?: number;
   nonTaxableAllowanceVnd?: number;
+  taxableAdjustmentVnd?: number;
+  nonTaxableAdjustmentVnd?: number;
+  deductionAdjustmentVnd?: number;
   grossIncomeVnd: number;
   employeeBhxhVnd?: number;
   employeeBhytVnd?: number;
@@ -156,8 +160,9 @@ export function generatePasswordProtectedPayslipPdf(input: PayslipPdfInput): Pro
     const doc = new PDFDocument({
       size: 'A4',
       margin: 48,
+      pdfVersion: '1.7ext3',
       userPassword: input.userPassword,
-      ownerPassword: `QHRM_OWNER_${input.employeeCode}_${Date.now()}`,
+      ownerPassword: randomBytes(24).toString('hex'),
       permissions: {
         printing: 'highResolution',
         modifying: false,
@@ -237,6 +242,12 @@ export function generatePasswordProtectedPayslipPdf(input: PayslipPdfInput): Pro
     if (typeof input.nonTaxableAllowanceVnd === 'number') {
       writeRow('Phụ cấp miễn thuế (Ăn trưa / Đi lại)', fmtVnd(input.nonTaxableAllowanceVnd));
     }
+    if (typeof input.taxableAdjustmentVnd === 'number' && input.taxableAdjustmentVnd > 0) {
+      writeRow('Thưởng KPI / Khoản cộng chịu thuế', `+${fmtVnd(input.taxableAdjustmentVnd)}`);
+    }
+    if (typeof input.nonTaxableAdjustmentVnd === 'number' && input.nonTaxableAdjustmentVnd > 0) {
+      writeRow('Khoản cộng miễn thuế', `+${fmtVnd(input.nonTaxableAdjustmentVnd)}`);
+    }
     writeRow('Tổng thu nhập (Gross)', fmtVnd(input.grossIncomeVnd), { bold: true });
     doc.moveDown(0.6);
 
@@ -255,6 +266,11 @@ export function generatePasswordProtectedPayslipPdf(input: PayslipPdfInput): Pro
       writeRow('Thu nhập tính thuế TNCN', fmtVnd(input.taxableIncomeVnd));
     }
     writeRow('Thuế TNCN lũy tiến 7 bậc', `-${fmtVnd(input.pitVnd)}`, { color: '#be123c' });
+    if (typeof input.deductionAdjustmentVnd === 'number' && input.deductionAdjustmentVnd > 0) {
+      writeRow('Khấu trừ tạm ứng lương / khoản khác', `-${fmtVnd(input.deductionAdjustmentVnd)}`, {
+        color: '#be123c',
+      });
+    }
     doc.moveDown(0.6);
 
     // Highlight Net Pay box

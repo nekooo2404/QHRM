@@ -208,6 +208,7 @@ export function RbacAccessTab() {
   }
 
   async function handleDeleteRole(id: string) {
+    if (!window.confirm('Bạn có chắc muốn xóa vai trò tùy chỉnh này?')) return;
     try {
       await apiRequest(`/api/v1/iam/rbac/roles/${id}`, apiCtx, { method: 'DELETE' });
       toast.success('Đã xóa vai trò tùy chỉnh.');

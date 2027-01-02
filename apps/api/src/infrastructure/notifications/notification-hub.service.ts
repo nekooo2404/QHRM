@@ -157,15 +157,22 @@ export class NotificationHubService {
 
   async listMyNotifications(actor: RequestContextActor, limit = 30) {
     const safeLimit = Math.max(1, Math.min(100, limit));
-    return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
-      const rows = await db
-        .select()
-        .from(notifications)
-        .where(eq(notifications.recipientEmail, actor.email.toLowerCase()))
-        .orderBy(desc(notifications.createdAt))
-        .limit(safeLimit);
+    const recipientEmail = actor.email.toLowerCase();
+    return this.dbService.withTenantTx(actor.enterpriseId, async (db, client) => {
+      const [rows, unreadCountRes] = await Promise.all([
+        db
+          .select()
+          .from(notifications)
+          .where(eq(notifications.recipientEmail, recipientEmail))
+          .orderBy(desc(notifications.createdAt))
+          .limit(safeLimit),
+        client.query<{ cnt: string }>(
+          `SELECT COUNT(*)::text AS cnt FROM notifications WHERE recipient_email = $1 AND is_read = false`,
+          [recipientEmail],
+        ),
+      ]);
 
-      const unreadCount = rows.filter((r) => !r.isRead).length;
+      const unreadCount = Number(unreadCountRes.rows[0]?.cnt ?? 0);
       return {
         unreadCount,
         items: rows.map((r) => ({

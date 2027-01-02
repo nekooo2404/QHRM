@@ -32,9 +32,13 @@ export async function runMigrations(
 
   const applied: string[] = [];
   const skipped: string[] = [];
+  const MIGRATION_ADVISORY_LOCK_KEY = 84729104;
+  const lockClient = await pool.connect();
 
   try {
-    await pool.query(`
+    // Serialize concurrent migration runs across replicas with a PostgreSQL advisory lock
+    await lockClient.query(`SELECT pg_advisory_lock($1)`, [MIGRATION_ADVISORY_LOCK_KEY]);
+    await lockClient.query(`
       CREATE TABLE IF NOT EXISTS public.__qhrm_migrations (
         id SERIAL PRIMARY KEY,
         filename VARCHAR(255) NOT NULL UNIQUE,
@@ -90,6 +94,8 @@ export async function runMigrations(
     );
     return { applied, skipped, totalVersionedFiles: files.length };
   } finally {
+    await lockClient.query(`SELECT pg_advisory_unlock($1)`, [MIGRATION_ADVISORY_LOCK_KEY]).catch(() => undefined);
+    lockClient.release();
     await pool.end();
   }
 }

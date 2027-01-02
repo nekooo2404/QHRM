@@ -32,6 +32,7 @@ import { NotificationHubService } from '../../../infrastructure/notifications/no
 import { ActorResolverService } from '../../iam/infrastructure/actor-resolver.service';
 import { getRoleScope } from '../../iam/domain/rbac-policy';
 import { encryptWithKey } from '../domain/document-vault';
+import { getVnTodayIso } from '../../../shared/vn-date';
 import {
   detectLifecycleAlerts,
   generateSixDigitOtp,
@@ -953,7 +954,7 @@ export class Wave2LifecycleUseCases {
         }
       }
 
-      const todayIso = new Date().toISOString().slice(0, 10);
+      const todayIso = getVnTodayIso();
       const alerts = detectLifecycleAlerts({
         todayIso,
         employees: allEmps

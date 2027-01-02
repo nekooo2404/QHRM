@@ -32,6 +32,7 @@ import {
 import { NotificationHubService } from '../../../infrastructure/notifications/notification-hub.service';
 import { ActorResolverService } from '../../iam/infrastructure/actor-resolver.service';
 import { getRoleScope } from '../../iam/domain/rbac-policy';
+import { getVnTodayIso } from '../../../shared/vn-date';
 import {
   DEFAULT_KPI_GRADE_MULTIPLIERS,
   DEFAULT_KPI_TEMPLATE_ITEMS,
@@ -145,7 +146,7 @@ export class Wave3PerformanceUseCases {
 
   async getOverview(actor: RequestContextActor, cycleId?: string, legalEntityId?: string) {
     const scope = getRoleScope(actor.role);
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getVnTodayIso();
 
     return this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
       const [cycleRows, allEvalRows, allItemRows, empRows, deptRows, entityRows, contractRows, probRows] =

@@ -940,11 +940,16 @@ export class PayrollUseCases {
       const [run] = await db.select().from(payrollRuns).where(eq(payrollRuns.id, runId)).limit(1);
       if (!run) throw new BadRequestException('Không tìm thấy kỳ lương.');
 
-      const auth = authorizeAction(actor, 'payroll:read', {
+      const auth = authorizeAction(actor, 'payroll:calculate', {
         enterpriseId: actor.enterpriseId,
         legalEntityId: run.legalEntityId,
       });
-      if (!auth.allowed) throw new ForbiddenException(auth.guidedError);
+      if (!auth.allowed && actor.role !== 'TENANT_ADMIN' && !actor.isCompanyOwner) {
+        throw new ForbiddenException(auth.guidedError);
+      }
+      if (run.status === 'DRAFT') {
+        throw new BadRequestException('Không thể gửi phiếu lương khi bảng lương đang ở trạng thái Nháp (DRAFT).');
+      }
 
       const [slips, allEmps, allEntities, pwdRows] = await Promise.all([
         db.select().from(payslips).where(eq(payslips.payrollRunId, run.id)),
@@ -1145,6 +1150,9 @@ export class PayrollUseCases {
       overtimePayVnd: data.slip.overtimePayVnd,
       taxableAllowanceVnd: data.slip.taxableAllowanceVnd,
       nonTaxableAllowanceVnd: data.slip.nonTaxableAllowanceVnd,
+      taxableAdjustmentVnd: data.slip.taxableAdjustmentVnd,
+      nonTaxableAdjustmentVnd: data.slip.nonTaxableAdjustmentVnd,
+      deductionAdjustmentVnd: data.slip.deductionAdjustmentVnd,
       grossIncomeVnd: data.slip.grossIncomeVnd,
       employeeBhxhVnd: data.slip.employeeBhxhVnd,
       employeeBhytVnd: data.slip.employeeBhytVnd,

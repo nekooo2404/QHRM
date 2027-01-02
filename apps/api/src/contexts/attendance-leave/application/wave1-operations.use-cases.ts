@@ -27,6 +27,7 @@ import { authorizeAction, getRoleScope } from '../../iam/domain/rbac-policy';
 import { NotificationHubService } from '../../../infrastructure/notifications/notification-hub.service';
 import { classifyWorkDateType } from '../domain/vn-holidays-and-shifts';
 import { detectMissingAttendanceExceptions } from '../domain/missing-checkin-detector';
+import { getVnTodayIso } from '../../../shared/vn-date';
 
 @Injectable()
 export class Wave1OperationsUseCases {
@@ -721,7 +722,7 @@ export class Wave1OperationsUseCases {
     const workDate =
       workDateParam && /^\d{4}-\d{2}-\d{2}$/.test(workDateParam)
         ? workDateParam
-        : new Date().toISOString().slice(0, 10);
+        : getVnTodayIso();
     const scope = getRoleScope(actor.role);
     const dateType = classifyWorkDateType(workDate);
 

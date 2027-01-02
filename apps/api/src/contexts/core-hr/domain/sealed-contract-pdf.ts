@@ -65,6 +65,9 @@ export async function generateSealedContractPdf(
     });
 
     doc.moveDown(1.6);
+    if (doc.y + 130 > doc.page.height - doc.page.margins.bottom) {
+      doc.addPage();
+    }
     const boxY = doc.y;
     doc
       .roundedRect(48, boxY, 499, 118, 8)

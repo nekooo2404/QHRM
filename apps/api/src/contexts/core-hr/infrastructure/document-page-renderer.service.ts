@@ -160,9 +160,22 @@ export class DocumentPageRendererService {
 
       let pdfPath = inputPath;
       if (!lower.endsWith('.pdf')) {
+        // Isolate per-job LibreOffice profile directory to prevent concurrent /tmp/.config lock collisions
+        const loProfileUri = `file://${join(workDir, 'lo-profile').replace(/\\/g, '/')}`;
         await execFileAsync(
           this.sofficeBin,
-          ['--headless', '--convert-to', 'pdf', '--outdir', workDir, inputPath],
+          [
+            `-env:UserInstallation=${loProfileUri}`,
+            '--headless',
+            '--nologo',
+            '--nodefault',
+            '--norestore',
+            '--convert-to',
+            'pdf',
+            '--outdir',
+            workDir,
+            inputPath,
+          ],
           { timeout: 20_000 },
         );
         pdfPath = join(workDir, 'input.pdf');
@@ -175,7 +188,7 @@ export class DocumentPageRendererService {
 
       const files = (await readdir(workDir))
         .filter((f) => f.startsWith('page-') && f.endsWith('.png'))
-        .sort();
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
       if (files.length === 0) return null;
 
       const clampedPage = Math.max(1, Math.min(files.length, pageNumber));

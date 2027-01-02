@@ -119,6 +119,7 @@ export function PayrollFormulasTab({ legalEntities }: { legalEntities: any[] }) 
   }
 
   async function handleDeleteFormula(id: string) {
+    if (!window.confirm('Bạn có chắc muốn xóa thành phần công thức lương này?')) return;
     try {
       await apiRequest(`/api/v1/payroll/formulas/${id}`, apiCtx, { method: 'DELETE' });
       toast.success('Đã xóa thành phần công thức.');

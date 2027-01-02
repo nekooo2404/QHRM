@@ -302,6 +302,7 @@ export default function AttendancePage() {
   }
 
   async function handleDeleteShift(id: string) {
+    if (!window.confirm('Bạn có chắc muốn xóa ca làm việc này?')) return;
     try {
       await apiRequest(`/api/v1/attendance-leave/shifts/${id}`, apiCtx, { method: 'DELETE' });
       toast.success('Đã xóa ca làm việc.');

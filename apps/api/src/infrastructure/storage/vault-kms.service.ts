@@ -131,8 +131,9 @@ export class VaultKmsService {
     const match = /^vault:(.+)#v(\d+)$/.exec(kmsKeyRef);
     if (match) {
       const [, secretPath, versionStr] = match;
-      // Enforce Enterprise isolation: key path MUST belong to this enterpriseId
-      if (!secretPath.includes(enterpriseId)) {
+      // Enforce strict Enterprise prefix isolation: key path MUST start with this enterpriseId prefix
+      const expectedPrefix = `secret/data/qhrm/enterprises/${enterpriseId}/`;
+      if (!secretPath.startsWith(expectedPrefix) || secretPath.includes('..')) {
         throw new Error('KMS key reference does not belong to the active Enterprise.');
       }
       const exact = await this.readSecretVersion(secretPath, Number(versionStr));

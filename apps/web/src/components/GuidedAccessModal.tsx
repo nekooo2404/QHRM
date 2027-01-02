@@ -120,6 +120,7 @@ export function GuidedAccessModal({ error, onClose, onSubmit }: Props) {
                 <textarea
                   rows={3}
                   required
+                  minLength={5}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="Ví dụ: Cần truy cập bảng lương để hỗ trợ kiểm tra kỳ lương tháng này..."

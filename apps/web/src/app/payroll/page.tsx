@@ -259,6 +259,7 @@ export default function PayrollPage() {
   }
 
   async function handleCancelAdjustment(id: string) {
+    if (!window.confirm('Bạn có chắc muốn hủy khoản thưởng / khấu trừ này?')) return;
     try {
       await apiRequest(`/api/v1/payroll/adjustments/${id}`, apiCtx, { method: 'DELETE' });
       toast.success('Đã hủy khoản điều chỉnh.');

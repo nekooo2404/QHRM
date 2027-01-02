@@ -39,6 +39,16 @@ export interface PayrollExportMeta {
  * 2. Social Insurance Form D02-LT (BHXH/BHYT/BHTN)
  * 3. Monthly PIT Declaration Form 05/KK-TNCN
  */
+/**
+ * Neutralize CSV / Excel formula injection (cells starting with =, +, -, @, tab, CR)
+ * on user-editable text fields before writing to `.xlsx`.
+ */
+export function sanitizeExcelText(value: string | null | undefined): string {
+  const s = String(value ?? '');
+  if (!s) return '';
+  return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+}
+
 @Injectable()
 export class VietnamExcelReportsService {
   async buildBankUncWorkbook(
@@ -102,14 +112,18 @@ export class VietnamExcelReportsService {
     let totalNet = 0;
     rows.forEach((r, idx) => {
       totalNet += r.netPayVnd;
-      const acct = r.bankAccountNumber.trim();
-      const memo = `THANH TOAN LUONG T${mm}/${meta.periodYear} ${r.employeeCode}`;
+      const acct = sanitizeExcelText(r.bankAccountNumber.trim());
+      const empName = sanitizeExcelText(r.employeeName.toUpperCase());
+      const empCode = sanitizeExcelText(r.employeeCode);
+      const bankName = sanitizeExcelText(r.bankName || bank);
+      const bankBranch = sanitizeExcelText(r.bankBranch);
+      const memo = sanitizeExcelText(`THANH TOAN LUONG T${mm}/${meta.periodYear} ${r.employeeCode}`);
       if (bank === 'VCB') {
-        ws.addRow([idx + 1, acct, r.employeeName.toUpperCase(), r.netPayVnd, r.bankName || 'VCB', r.bankBranch, memo]);
+        ws.addRow([idx + 1, acct, empName, r.netPayVnd, bankName, bankBranch, memo]);
       } else if (bank === 'TCB') {
-        ws.addRow([idx + 1, acct, r.employeeName.toUpperCase(), r.bankName || 'TCB', r.netPayVnd, memo]);
+        ws.addRow([idx + 1, acct, empName, bankName, r.netPayVnd, memo]);
       } else {
-        ws.addRow([idx + 1, r.employeeCode, r.employeeName.toUpperCase(), acct, `${r.bankName || 'BIDV'} - ${r.bankBranch}`, r.netPayVnd, memo]);
+        ws.addRow([idx + 1, empCode, empName, acct, `${bankName} - ${bankBranch}`, r.netPayVnd, memo]);
       }
     });
 
@@ -153,10 +167,10 @@ export class VietnamExcelReportsService {
       const empTotal = r.employeeBhxhVnd + r.employeeBhytVnd + r.employeeBhtnVnd;
       ws.addRow([
         idx + 1,
-        r.employeeCode,
-        r.employeeName,
-        r.nationalId,
-        `${r.jobTitle} (${r.departmentName})`,
+        sanitizeExcelText(r.employeeCode),
+        sanitizeExcelText(r.employeeName),
+        sanitizeExcelText(r.nationalId),
+        sanitizeExcelText(`${r.jobTitle} (${r.departmentName})`),
         r.insuranceSalaryVnd,
         r.employeeBhxhVnd,
         r.employeeBhytVnd,
@@ -210,9 +224,9 @@ export class VietnamExcelReportsService {
       );
       ws.addRow([
         idx + 1,
-        r.employeeCode,
-        r.employeeName,
-        r.nationalId,
+        sanitizeExcelText(r.employeeCode),
+        sanitizeExcelText(r.employeeName),
+        sanitizeExcelText(r.nationalId),
         r.dependentsCount,
         assessable,
         empIns,

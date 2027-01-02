@@ -21,6 +21,7 @@ import {
   rbacRoles,
 } from '../../../infrastructure/db/schema';
 import { collectDepartmentSubtree } from '../domain/rbac-policy';
+import { getVnTodayIso } from '../../../shared/vn-date';
 
 interface IdentityLookupRow {
   employee_id: string;
@@ -253,7 +254,7 @@ export class ActorResolverService {
       });
     }
 
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getVnTodayIso();
     const hydratedAccess = await this.dbService.withTenantTx(
       identity.enterprise_id,
       async (db) => {

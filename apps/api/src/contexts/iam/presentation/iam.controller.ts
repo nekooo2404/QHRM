@@ -76,9 +76,6 @@ export class IamController {
       objectStorageS3: s3Up,
       vaultKms: vaultUp,
       redisBullMq: this.emailQueue.isRedisBacked(),
-      emailProvider: this.emailQueue.getProviderName(),
-      s3Bucket: this.objectStorage.bucket,
-      ssoMode: this.ssoPort.mode,
     };
   }
 
@@ -111,14 +108,26 @@ export class IamController {
   @Get('bootstrap')
   async bootstrap(@CurrentActor() actor: RequestContextActor) {
     const tenantData = await this.dbService.withTenantTx(actor.enterpriseId, async (db) => {
-      const [enterprise] = await db
-        .select()
+      const [enterpriseRow] = await db
+        .select({
+          id: enterprises.id,
+          slug: enterprises.slug,
+          name: enterprises.name,
+          governanceMode: enterprises.governanceMode,
+          subscriptionState: enterprises.subscriptionState,
+          payrollFourEyesEnabled: enterprises.payrollFourEyesEnabled,
+        })
         .from(enterprises)
         .where(eq(enterprises.id, actor.enterpriseId))
         .limit(1);
-      const entities = await db.select().from(legalEntities);
+      const allEntities = await db.select().from(legalEntities);
+      const isEnterpriseWide =
+        actor.role === 'TENANT_ADMIN' || actor.role === 'PLATFORM_ADMIN' || Boolean(actor.isCompanyOwner);
+      const entities = isEnterpriseWide
+        ? allEntities
+        : allEntities.filter((e) => actor.allowedLegalEntityIds.includes(e.id));
       const entitlement = await this.actorResolver.getEntitlementSnapshot(db, actor.enterpriseId);
-      return { enterprise, legalEntities: entities, entitlement };
+      return { enterprise: enterpriseRow, legalEntities: entities, entitlement };
     });
 
     const platformMeta = await this.dbService.withPlatformRead(async (db, client) => {

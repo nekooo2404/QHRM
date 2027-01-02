@@ -173,6 +173,7 @@ export function WorkflowRulesTab({ entities }: { entities: any[] }) {
   }
 
   async function handleDelete(id: string) {
+    if (!window.confirm('Bạn có chắc muốn xóa quy tắc luồng phê duyệt này?')) return;
     try {
       await apiRequest(`/api/v1/attendance-leave/workflow-rules/${id}`, apiCtx, { method: 'DELETE' });
       toast.success('Đã xóa quy tắc phê duyệt.');
@@ -440,6 +441,7 @@ export function NotificationChannelsTab() {
     endpointUrl: '',
     secretToken: '',
     extraValue: '',
+    defaultPhone: '',
   });
 
   const { data } = useQuery({
@@ -476,6 +478,7 @@ export function NotificationChannelsTab() {
       endpointUrl: ch.endpointUrl ?? '',
       secretToken: '',
       extraValue: meta.extraKey ? String(ch.config?.[meta.extraKey] ?? '') : '',
+      defaultPhone: String(ch.config?.defaultPhone ?? ''),
     });
   }
 
@@ -483,6 +486,13 @@ export function NotificationChannelsTab() {
     e.preventDefault();
     if (!editingChannel) return;
     const meta = CHANNEL_META[editingChannel];
+    const nextConfig: Record<string, string> = {};
+    if (meta.extraKey && chForm.extraValue.trim()) {
+      nextConfig[meta.extraKey] = chForm.extraValue.trim();
+    }
+    if (editingChannel === 'ZALO_ZNS' && chForm.defaultPhone.trim()) {
+      nextConfig.defaultPhone = chForm.defaultPhone.trim();
+    }
     try {
       await apiRequest(`/api/v1/notifications/channels/${editingChannel}`, apiCtx, {
         method: 'PUT',
@@ -490,7 +500,7 @@ export function NotificationChannelsTab() {
           enabled: chForm.enabled,
           endpointUrl: chForm.endpointUrl.trim() || null,
           secretToken: chForm.secretToken.trim() || null,
-          config: meta.extraKey ? { [meta.extraKey]: chForm.extraValue.trim() } : {},
+          config: nextConfig,
         }),
       });
       toast.success(`Đã lưu cấu hình kênh ${meta.name}.`);
@@ -671,6 +681,21 @@ export function NotificationChannelsTab() {
                   className="field-input"
                   value={chForm.extraValue}
                   onChange={(e) => setChForm({ ...chForm, extraValue: e.target.value })}
+                />
+              </div>
+            )}
+
+            {editingChannel === 'ZALO_ZNS' && (
+              <div>
+                <label className="mb-1 block text-xs font-medium">
+                  Số điện thoại nhận ZNS mặc định (84xxxxxxxxx)
+                </label>
+                <input
+                  type="tel"
+                  className="field-input"
+                  placeholder="84901234567"
+                  value={chForm.defaultPhone}
+                  onChange={(e) => setChForm({ ...chForm, defaultPhone: e.target.value })}
                 />
               </div>
             )}

@@ -16,5 +16,10 @@
     "build": "npm --workspace=@qhrm/shared run build && npm --workspace=@qhrm/api run build && npm --workspace=@qhrm/web run build",
     "dev:api": "npm --workspace=@qhrm/api run dev",
     "dev:web": "npm --workspace=@qhrm/web run dev"
+  },
+  "overrides": {
+    "cron-parser": "^5.12.2",
+    "semver": "^7.8.6",
+    "postcss": "^8.5.35"
   }
 }

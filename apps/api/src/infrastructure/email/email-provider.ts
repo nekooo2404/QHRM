@@ -28,7 +28,7 @@ export interface EmailProviderPort {
 
 export class SmtpEmailProvider implements EmailProviderPort {
   readonly providerName = 'smtp' as const;
-  private readonly transporter: nodemailer.Transporter;
+  private readonly transporter: ReturnType<typeof nodemailer.createTransport>;
   private readonly from: string;
 
   constructor() {
@@ -112,6 +112,9 @@ export class AwsSesEmailProvider implements EmailProviderPort {
     this.from = process.env.EMAIL_FROM ?? 'QHRM Payroll & HR <no-reply@qtsgroup.vn>';
     this.client = new SESClient({
       region: process.env.AWS_SES_REGION ?? 'ap-southeast-1',
+      requestHandler: {
+        requestTimeout: 10_000,
+      } as never,
     });
   }
 
