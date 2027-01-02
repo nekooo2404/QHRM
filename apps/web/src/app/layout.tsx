@@ -17,7 +17,12 @@ export const metadata: Metadata = {
   description:
     'Hệ thống Quản trị Nhân sự, Chấm công và Tiền lương chuẩn Doanh nghiệp Việt Nam.',
   icons: {
-    icon: '/favicon.svg',
+    icon: [
+      { url: '/qts-logo.png?v=4', type: 'image/png' },
+      { url: '/favicon.ico?v=4', sizes: 'any' },
+    ],
+    shortcut: '/favicon.ico?v=4',
+    apple: '/qts-logo.png?v=4',
   },
 };
 
