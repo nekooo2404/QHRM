@@ -16,23 +16,19 @@ import {
 
 /**
  * Multi-Tenant OIDC Login Entrypoint (ADR-0005 Q1 & Q8):
- * - If `?tenant=<slug>` is supplied (e.g. 1-click launch from SSO Workspace Hub or returning
- *   handshake from SSO Unified Login) OR browser remembers `qhrm_last_tenant`, starts PKCE S256
- *   directly against that Enterprise's Keycloak Realm.
- * - Otherwise redirects seamlessly to QTS SSO Unified Login (`https://sso.qtsgroup.vn/?continue_app=hrm`)
- *   so users of ANY Enterprise (company domain OR `@gmail.com`) authenticate once and land
- *   straight back in QHRM without cluttering QHRM's single-button `/login` screen.
+ * - Only starts OIDC PKCE directly against a Keycloak Realm when `?tenant=<slug>` is explicitly
+ *   supplied (i.e. 1-click launch from QTS SSO Workspace Hub or returning handshake from
+ *   QTS SSO Unified Login `?continue_app=hrm`, where the user already has an active SSO session).
+ * - Otherwise ALWAYS routes through the single unified 3-row QTS SSO login page
+ *   (`https://sso.qtsgroup.vn/?continue_app=hrm`) so users NEVER see a second Keycloak `login.ftl`
+ *   screen even if their previous SSO session expired.
  */
 export async function GET(req: NextRequest) {
   const returnTo = sanitizeReturnTo(req.nextUrl.searchParams.get('returnTo'));
   const forceSwitch = req.nextUrl.searchParams.get('switch') === '1';
-  const queryTenant = sanitizeTenantSlug(req.nextUrl.searchParams.get('tenant'));
-  const cookieTenant = forceSwitch
-    ? null
-    : sanitizeTenantSlug(req.cookies.get(LAST_TENANT_COOKIE)?.value);
+  const queryTenant = forceSwitch ? null : sanitizeTenantSlug(req.nextUrl.searchParams.get('tenant'));
 
-  const requestedTenant = queryTenant ?? cookieTenant;
-  const cfg = requestedTenant ? await resolveOidcConfigForTenant(requestedTenant, req) : null;
+  const cfg = queryTenant ? await resolveOidcConfigForTenant(queryTenant, req) : null;
 
   if (!cfg) {
     const ssoPortal = new URL('/', getSsoPortalUrl());
@@ -41,7 +37,7 @@ export async function GET(req: NextRequest) {
       ssoPortal.searchParams.set('return_to', returnTo);
     }
     const res = NextResponse.redirect(ssoPortal.toString());
-    if (forceSwitch || cookieTenant) {
+    if (forceSwitch) {
       res.cookies.delete(LAST_TENANT_COOKIE);
     }
     return res;
