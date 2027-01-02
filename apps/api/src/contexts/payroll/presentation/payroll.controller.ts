@@ -14,16 +14,23 @@ import {
 import {
   calculatePayrollRunSchema,
   createPayrollAdjustmentSchema,
+  createPayrollFormulaSchema,
+  createSalaryAdvanceSchema,
   createStatutoryPolicySchema,
+  decideSalaryAdvanceSchema,
+  simulatePayrollFormulaSchema,
   transitionPayrollRunSchema,
   updatePasswordPolicySchema,
+  updatePayrollFormulaSchema,
   updateStatutoryPolicySchema,
+  type AccountingStandard,
   type BankUncTemplate,
   type RequestContextActor,
 } from '@qhrm/shared';
 import { CurrentActor } from '../../iam/infrastructure/oidc-jwt-auth.guard';
 import { validateWithZod } from '../../../shared/zod-validation.pipe';
 import { PayrollUseCases } from '../application/payroll.use-cases';
+import { Wave2FlexPayrollUseCases } from '../application/wave2-flex-payroll.use-cases';
 
 interface HttpBinaryResponse {
   setHeader(name: string, value: string): void;
@@ -34,7 +41,10 @@ const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 
 @Controller('api/v1/payroll')
 export class PayrollController {
-  constructor(@Inject(PayrollUseCases) private readonly useCases: PayrollUseCases) {}
+  constructor(
+    @Inject(PayrollUseCases) private readonly useCases: PayrollUseCases,
+    @Inject(Wave2FlexPayrollUseCases) private readonly wave2Flex: Wave2FlexPayrollUseCases,
+  ) {}
 
   @Get('runs')
   listRuns(@CurrentActor() actor: RequestContextActor) {
@@ -245,6 +255,96 @@ export class PayrollController {
     @Res() res: HttpBinaryResponse,
   ) {
     const { buffer, fileName } = await this.useCases.exportPit05KkExcel(actor, runId, headers);
+    res.setHeader('Content-Type', XLSX_MIME);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.send(buffer);
+  }
+
+  // ---- Wave 2: No-code Safe AST Formulas, Salary Advances & TT200/TT133 Accounting Journal ----
+  @Get('formulas')
+  listFormulas(@CurrentActor() actor: RequestContextActor) {
+    return this.wave2Flex.listFormulas(actor);
+  }
+
+  @Post('formulas/simulate')
+  simulateFormula(@Body() rawBody: unknown) {
+    const body = validateWithZod(simulatePayrollFormulaSchema, rawBody);
+    return this.wave2Flex.simulateFormula(body.expression, body.variables);
+  }
+
+  @Post('formulas')
+  createFormula(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createPayrollFormulaSchema, rawBody);
+    return this.wave2Flex.createFormula(actor, body, headers);
+  }
+
+  @Patch('formulas/:id')
+  updateFormula(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(updatePayrollFormulaSchema, rawBody);
+    return this.wave2Flex.updateFormula(actor, id, body, headers);
+  }
+
+  @Delete('formulas/:id')
+  deleteFormula(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+  ) {
+    return this.wave2Flex.deleteFormula(actor, id, headers);
+  }
+
+  @Get('salary-advances')
+  listSalaryAdvances(@CurrentActor() actor: RequestContextActor) {
+    return this.wave2Flex.listSalaryAdvances(actor);
+  }
+
+  @Post('salary-advances')
+  requestSalaryAdvance(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createSalaryAdvanceSchema, rawBody);
+    return this.wave2Flex.requestSalaryAdvance(actor, body, headers);
+  }
+
+  @Post('salary-advances/:id/decide')
+  decideSalaryAdvance(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(decideSalaryAdvanceSchema, rawBody);
+    return this.wave2Flex.decideSalaryAdvance(actor, id, body, headers);
+  }
+
+  @Get('runs/:id/export/accounting-journal')
+  async exportAccountingJournal(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') runId: string,
+    @Query('standard') standardParam: string | undefined,
+    @Res() res: HttpBinaryResponse,
+  ) {
+    const standard: AccountingStandard =
+      standardParam?.toUpperCase() === 'TT133' ? 'TT133' : 'TT200';
+    const { buffer, fileName } = await this.wave2Flex.exportAccountingJournalXlsx(
+      actor,
+      runId,
+      standard,
+      headers,
+    );
     res.setHeader('Content-Type', XLSX_MIME);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);

@@ -27,6 +27,7 @@ import {
   enterprises,
   legalEntities,
   payrollAdjustments,
+  payrollFormulaComponents,
   payrollRuns,
   payslipPasswordPolicies,
   payslips,
@@ -46,6 +47,7 @@ import {
   type StatutoryPolicyConfig,
   type TaxBracket,
 } from '../domain/vn-payroll-calculator';
+import { evaluateSafePayrollFormula } from '../domain/safe-formula-engine';
 import {
   buildPayslipEmailBrief,
   generatePasswordProtectedPayslipPdf,
@@ -434,6 +436,7 @@ export class PayrollUseCases {
         priorRuns,
         pendingAdjustments,
         [attPeriod],
+        activeFormulas,
       ] = await Promise.all([
         db
           .select()
@@ -490,7 +493,14 @@ export class PayrollUseCases {
             ),
           )
           .limit(1),
+        db
+          .select()
+          .from(payrollFormulaComponents)
+          .where(eq(payrollFormulaComponents.active, true)),
       ]);
+      const entityFormulas = activeFormulas.filter(
+        (f) => !f.legalEntityId || f.legalEntityId === body.legalEntityId,
+      );
 
       const previousLockedNet = priorRuns[0]?.totalNetVnd ?? 0;
       const confMap = new Map(periodConfirmations.map((c) => [c.employeeId, c]));
@@ -599,6 +609,34 @@ export class PayrollUseCases {
             nonTaxableAdjustmentVnd += adj.amountVnd;
           } else {
             taxableAdjustmentVnd += adj.amountVnd;
+          }
+        }
+
+        // Evaluate tenant No-code Safe AST formula components for this employee
+        const lateMinutesTotal =
+          empDailyRows.reduce((s, r) => s + r.lateMinutes, 0) || (conf?.lateMinutes ?? 0);
+        for (const formula of entityFormulas) {
+          const evalRes = evaluateSafePayrollFormula(formula.expression, {
+            baseSalary: contract.baseSalaryVnd,
+            standardWorkDays: effectiveStdDays,
+            workedDays,
+            paidLeaveDays,
+            lateMinutes: lateMinutesTotal,
+            otWeekdayHours: otWeekday,
+            otWeekendHours: otWeekend,
+            otHolidayHours: otHoliday,
+            otNightHours: otNight,
+            dependentsCount: emp.dependentsCount,
+            taxableAllowance: contract.taxableAllowanceVnd,
+            nonTaxableAllowance: contract.nonTaxableAllowanceVnd,
+          });
+          if (!evalRes.valid || evalRes.valueVnd <= 0) continue;
+          if (formula.direction === 'DEDUCTION') {
+            deductionAdjustmentVnd += evalRes.valueVnd;
+          } else if (formula.taxTreatment === 'NON_TAXABLE') {
+            nonTaxableAdjustmentVnd += evalRes.valueVnd;
+          } else {
+            taxableAdjustmentVnd += evalRes.valueVnd;
           }
         }
 

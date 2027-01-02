@@ -36,4 +36,10 @@ export const TENANT_SCOPED_TABLES = [
   'push_subscriptions',
   'work_locations',
   'shift_roster_assignments',
+  'document_templates',
+  'esign_envelopes',
+  'lifecycle_checklists',
+  'lifecycle_checklist_tasks',
+  'payroll_formula_components',
+  'salary_advances',
 ] as const;

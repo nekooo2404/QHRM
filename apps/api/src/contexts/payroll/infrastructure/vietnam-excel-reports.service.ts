@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import type { BankUncTemplate } from '@qhrm/shared';
+import type { AccountingJournalSummary } from '../domain/vn-accounting-journal';
 
 export interface PayslipExportRow {
   employeeCode: string;
@@ -220,6 +221,67 @@ export class VietnamExcelReportsService {
 
     ws.columns.forEach((col) => {
       col.width = 24;
+    });
+
+    const out = await wb.xlsx.writeBuffer();
+    return Buffer.from(out);
+  }
+
+  async buildAccountingJournalWorkbook(
+    meta: PayrollExportMeta,
+    journal: AccountingJournalSummary,
+  ): Promise<Buffer> {
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'QHRM Enterprise Accounting';
+    wb.created = new Date();
+    const mm = String(meta.periodMonth).padStart(2, '0');
+    const ws = wb.addWorksheet(`ButToan_${journal.standard}_${meta.periodYear}${mm}`);
+
+    ws.addRow([`CHỨNG TỪ HẠCH TOÁN TIỀN LƯƠNG (${journal.standard}) — ${meta.legalEntityName}`]);
+    ws.addRow([
+      `Chế độ kế toán: ${journal.standardTitle}`,
+      `MST: ${meta.legalEntityTaxCode}`,
+      `Kỳ lương: ${mm}/${meta.periodYear}`,
+    ]);
+    ws.addRow([]);
+
+    const header = ws.addRow([
+      'STT',
+      'Ngày hạch toán',
+      'Số chứng từ',
+      'Diễn giải bút toán',
+      'TK Nợ',
+      'TK Có',
+      'Số tiền (VND)',
+    ]);
+    header.font = { bold: true };
+
+    for (const line of journal.lines) {
+      ws.addRow([
+        line.lineNo,
+        line.voucherDate,
+        line.voucherNo,
+        line.description,
+        line.debitAccount,
+        line.creditAccount,
+        line.amountVnd,
+      ]);
+    }
+
+    ws.addRow([]);
+    const totalRow = ws.addRow([
+      '',
+      '',
+      '',
+      `TỔNG CỘNG PHÁT SINH NỢ / CÓ (${journal.balanced ? 'CÂN ĐỐI' : 'LỆCH'})`,
+      '',
+      '',
+      journal.totalDebitVnd,
+    ]);
+    totalRow.font = { bold: true };
+
+    ws.columns.forEach((col, i) => {
+      col.width = i === 3 ? 52 : 20;
     });
 
     const out = await wb.xlsx.writeBuffer();

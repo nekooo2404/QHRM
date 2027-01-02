@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
+  Banknote,
   Calculator,
   Check,
   ChevronDown,
@@ -19,6 +20,7 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
+  Sigma,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
@@ -41,6 +43,7 @@ import { SlideOverSheet } from '@/components/SlideOverSheet';
 import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
+import { PayrollFormulasTab, SalaryAdvancesTab } from '@/components/PayrollWave2Tabs';
 
 const NEXT_STEP: Partial<Record<PayrollRunStatus, { target: PayrollRunStatus; label: string }>> = {
   CALCULATED: { target: 'REVIEWED', label: 'Xác nhận đã kiểm tra' },
@@ -74,7 +77,7 @@ export default function PayrollPage() {
   const queryClient = useQueryClient();
   const legalEntities = bootstrap?.legalEntities ?? [];
 
-  const [tab, setTab] = useState<'runs' | 'adjustments' | 'settlement'>('runs');
+  const [tab, setTab] = useState<'runs' | 'formulas' | 'advances' | 'adjustments' | 'settlement'>('runs');
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [activePayslip, setActivePayslip] = useState<PayslipViewItem | null>(null);
 
@@ -347,10 +350,15 @@ export default function PayrollPage() {
         onChange={setTab}
         items={[
           { id: 'runs', label: 'Bảng lương', count: runs.length },
+          { id: 'formulas', label: 'Công thức lương', icon: Sigma },
+          { id: 'advances', label: 'Tạm ứng lương', icon: Banknote },
           { id: 'adjustments', label: 'Thưởng & Khấu trừ', icon: SlidersHorizontal },
           { id: 'settlement', label: 'Quyết toán thuế năm' },
         ]}
       />
+
+      {tab === 'formulas' && <PayrollFormulasTab legalEntities={legalEntities} />}
+      {tab === 'advances' && <SalaryAdvancesTab />}
 
       {/* TAB 1: Payroll Runs */}
       {tab === 'runs' && (
@@ -564,6 +572,36 @@ export default function PayrollPage() {
                       className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
                     >
                       <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--status-warning)' }} /> Tờ khai thuế TNCN
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        apiDownloadBlob(
+                          `/api/v1/payroll/runs/${selectedRun.id}/export/accounting-journal?standard=TT200`,
+                          apiCtx,
+                          `ButToan_TT200_${selectedRun.periodYear}_${String(selectedRun.periodMonth).padStart(2, '0')}.xlsx`,
+                        )
+                          .then(() => toast.success('Đã tải bảng hạch toán kế toán Thông tư 200.'))
+                          .catch(handleApiError)
+                      }
+                      className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} /> Bút toán TT200
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        apiDownloadBlob(
+                          `/api/v1/payroll/runs/${selectedRun.id}/export/accounting-journal?standard=TT133`,
+                          apiCtx,
+                          `ButToan_TT133_${selectedRun.periodYear}_${String(selectedRun.periodMonth).padStart(2, '0')}.xlsx`,
+                        )
+                          .then(() => toast.success('Đã tải bảng hạch toán kế toán Thông tư 133.'))
+                          .catch(handleApiError)
+                      }
+                      className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
+                    >
+                      <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--ink-secondary)' }} /> Bút toán TT133
                     </button>
                   </div>
                 </div>

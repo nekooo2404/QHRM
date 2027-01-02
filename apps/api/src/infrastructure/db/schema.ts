@@ -566,3 +566,114 @@ export const shiftRosterAssignments = pgTable('shift_roster_assignments', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ============================================================================
+// Wave 2 Tables: Document Templates, OTP e-Sign, Checklists, Formulas, Advances
+// ============================================================================
+
+export const documentTemplates = pgTable('document_templates', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').references(() => legalEntities.id, { onDelete: 'cascade' }),
+  code: varchar('code', { length: 48 }).notNull(),
+  name: varchar('name', { length: 160 }).notNull(),
+  category: varchar('category', { length: 40 }).notNull(),
+  bodyTemplate: text('body_template').notNull(),
+  active: boolean('active').notNull().default(true),
+  createdBy: varchar('created_by', { length: 180 }).notNull().default('system'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const esignEnvelopes = pgTable('esign_envelopes', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  templateId: uuid('template_id').references(() => documentTemplates.id, { onDelete: 'set null' }),
+  documentTitle: varchar('document_title', { length: 200 }).notNull(),
+  category: varchar('category', { length: 40 }).notNull(),
+  renderedBody: text('rendered_body').notNull(),
+  status: varchar('status', { length: 32 }).notNull().default('PENDING_EMPLOYEE_OTP'),
+  providerCode: varchar('provider_code', { length: 24 }).notNull().default('INTERNAL_OTP'),
+  sha256Hash: varchar('sha256_hash', { length: 64 }),
+  vaultDocumentId: uuid('vault_document_id').references(() => hrDocuments.id, { onDelete: 'set null' }),
+  employeeOtpHash: varchar('employee_otp_hash', { length: 128 }),
+  employeeOtpExpiresAt: timestamp('employee_otp_expires_at', { withTimezone: true }),
+  employeeSignedAt: timestamp('employee_signed_at', { withTimezone: true }),
+  employeeSignedIp: varchar('employee_signed_ip', { length: 64 }),
+  employerSignerEmail: varchar('employer_signer_email', { length: 180 }),
+  employerOtpHash: varchar('employer_otp_hash', { length: 128 }),
+  employerOtpExpiresAt: timestamp('employer_otp_expires_at', { withTimezone: true }),
+  employerSignedAt: timestamp('employer_signed_at', { withTimezone: true }),
+  employerSignedIp: varchar('employer_signed_ip', { length: 64 }),
+  auditTrailJson: jsonb('audit_trail_json').$type<Array<Record<string, unknown>>>().notNull().default([]),
+  createdBy: varchar('created_by', { length: 180 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const lifecycleChecklists = pgTable('lifecycle_checklists', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  checklistType: varchar('checklist_type', { length: 24 }).notNull(),
+  title: varchar('title', { length: 200 }).notNull(),
+  targetDate: date('target_date').notNull(),
+  status: varchar('status', { length: 24 }).notNull().default('OPEN'),
+  createdBy: varchar('created_by', { length: 180 }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+});
+
+export const lifecycleChecklistTasks = pgTable('lifecycle_checklist_tasks', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  checklistId: uuid('checklist_id').notNull().references(() => lifecycleChecklists.id, { onDelete: 'cascade' }),
+  ownerTeam: varchar('owner_team', { length: 24 }).notNull(),
+  title: varchar('title', { length: 200 }).notNull(),
+  description: text('description'),
+  dueDate: date('due_date'),
+  status: varchar('status', { length: 24 }).notNull().default('TODO'),
+  completedBy: varchar('completed_by', { length: 180 }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  sortOrder: integer('sort_order').notNull().default(0),
+});
+
+export const payrollFormulaComponents = pgTable('payroll_formula_components', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').references(() => legalEntities.id, { onDelete: 'cascade' }),
+  code: varchar('code', { length: 48 }).notNull(),
+  name: varchar('name', { length: 160 }).notNull(),
+  direction: varchar('direction', { length: 16 }).notNull().default('ADDITION'),
+  taxTreatment: varchar('tax_treatment', { length: 16 }).notNull().default('TAXABLE'),
+  expression: text('expression').notNull(),
+  description: text('description'),
+  priority: integer('priority').notNull().default(10),
+  active: boolean('active').notNull().default(true),
+  createdBy: varchar('created_by', { length: 180 }).notNull().default('system'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const salaryAdvances = pgTable('salary_advances', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  enterpriseId: uuid('enterprise_id').notNull().references(() => enterprises.id, { onDelete: 'cascade' }),
+  legalEntityId: uuid('legal_entity_id').notNull().references(() => legalEntities.id, { onDelete: 'cascade' }),
+  employeeId: uuid('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+  periodYear: integer('period_year').notNull(),
+  periodMonth: integer('period_month').notNull(),
+  requestedAmountVnd: bigint('requested_amount_vnd', { mode: 'number' }).notNull(),
+  maxEligibleVnd: bigint('max_eligible_vnd', { mode: 'number' }).notNull(),
+  accruedRatioPct: integer('accrued_ratio_pct').notNull().default(50),
+  reason: text('reason').notNull(),
+  status: varchar('status', { length: 24 }).notNull().default('PENDING'),
+  decidedBy: varchar('decided_by', { length: 180 }),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  rejectionReason: text('rejection_reason'),
+  payrollAdjustmentId: uuid('payroll_adjustment_id').references(() => payrollAdjustments.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});

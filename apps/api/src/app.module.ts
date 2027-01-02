@@ -19,6 +19,7 @@ import { RbacController } from './contexts/iam/presentation/rbac.controller';
 import { HealthzController } from './contexts/iam/presentation/healthz.controller';
 import { DocumentPageRendererService } from './contexts/core-hr/infrastructure/document-page-renderer.service';
 import { CoreHrUseCases } from './contexts/core-hr/application/core-hr.use-cases';
+import { Wave2LifecycleUseCases } from './contexts/core-hr/application/wave2-lifecycle.use-cases';
 import { CoreHrController } from './contexts/core-hr/presentation/core-hr.controller';
 import { AttendanceExcelImporterService } from './contexts/attendance-leave/infrastructure/attendance-excel-importer.service';
 import { AttendanceLeaveUseCases } from './contexts/attendance-leave/application/attendance-leave.use-cases';
@@ -26,6 +27,7 @@ import { Wave1OperationsUseCases } from './contexts/attendance-leave/application
 import { AttendanceLeaveController } from './contexts/attendance-leave/presentation/attendance-leave.controller';
 import { VietnamExcelReportsService } from './contexts/payroll/infrastructure/vietnam-excel-reports.service';
 import { PayrollUseCases } from './contexts/payroll/application/payroll.use-cases';
+import { Wave2FlexPayrollUseCases } from './contexts/payroll/application/wave2-flex-payroll.use-cases';
 import { PayrollController } from './contexts/payroll/presentation/payroll.controller';
 
 @Module({
@@ -61,9 +63,11 @@ import { PayrollController } from './contexts/payroll/presentation/payroll.contr
     AttendanceExcelImporterService,
     VietnamExcelReportsService,
     CoreHrUseCases,
+    Wave2LifecycleUseCases,
     AttendanceLeaveUseCases,
     Wave1OperationsUseCases,
     PayrollUseCases,
+    Wave2FlexPayrollUseCases,
     {
       provide: SSO_INTEGRATION_PORT,
       useFactory: () => {

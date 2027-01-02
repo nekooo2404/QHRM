@@ -26,6 +26,7 @@ import {
 } from '@/lib/format';
 import { useWorkspace } from '@/components/WorkspaceProvider';
 import { CardGridSkeleton, TableSkeleton } from '@/components/Skeletons';
+import { ExecutiveAnalyticsSection } from '@/components/ExecutiveAnalyticsSection';
 
 interface OverviewResponse {
   kpis: {
@@ -353,6 +354,8 @@ export default function DashboardPage() {
           </div>
         </section>
       )}
+
+      {!isEmployeeOnly && <ExecutiveAnalyticsSection />}
     </div>
   );
 }

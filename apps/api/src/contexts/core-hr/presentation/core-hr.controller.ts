@@ -13,21 +13,27 @@ import {
 } from '@nestjs/common';
 import {
   createDepartmentSchema,
+  createDocumentTemplateSchema,
   createEmployeeSchema,
+  createEsignEnvelopeSchema,
   createLegalEntitySchema,
+  createLifecycleChecklistSchema,
   importExcelSchema,
   offboardEmployeeSchema,
   renewContractSchema,
   transferEmployeeSchema,
+  updateChecklistTaskSchema,
   updateDepartmentSchema,
   updateEmployeeSchema,
   updateLegalEntitySchema,
   uploadDocumentSchema,
+  verifyEsignOtpSchema,
   type RequestContextActor,
 } from '@qhrm/shared';
 import { CurrentActor } from '../../iam/infrastructure/oidc-jwt-auth.guard';
 import { validateWithZod } from '../../../shared/zod-validation.pipe';
 import { CoreHrUseCases } from '../application/core-hr.use-cases';
+import { Wave2LifecycleUseCases } from '../application/wave2-lifecycle.use-cases';
 
 interface HttpBinaryResponse {
   setHeader(name: string, value: string): void;
@@ -36,7 +42,10 @@ interface HttpBinaryResponse {
 
 @Controller('api/v1/core-hr')
 export class CoreHrController {
-  constructor(@Inject(CoreHrUseCases) private readonly useCases: CoreHrUseCases) {}
+  constructor(
+    @Inject(CoreHrUseCases) private readonly useCases: CoreHrUseCases,
+    @Inject(Wave2LifecycleUseCases) private readonly wave2Lifecycle: Wave2LifecycleUseCases,
+  ) {}
 
   @Get('overview')
   getOverview(@CurrentActor() actor: RequestContextActor) {
@@ -271,5 +280,101 @@ export class CoreHrController {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(doc.fileName)}"`);
     res.send(plain);
+  }
+
+  // ---- Wave 2: Document Templates, Built-in OTP e-Sign Vault Seal, Checklists & Executive Analytics ----
+  @Get('document-templates')
+  listDocumentTemplates(@CurrentActor() actor: RequestContextActor) {
+    return this.wave2Lifecycle.listDocumentTemplates(actor);
+  }
+
+  @Post('document-templates')
+  createDocumentTemplate(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createDocumentTemplateSchema, rawBody);
+    return this.wave2Lifecycle.createDocumentTemplate(actor, body, headers);
+  }
+
+  @Delete('document-templates/:id')
+  deleteDocumentTemplate(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+  ) {
+    return this.wave2Lifecycle.deleteDocumentTemplate(actor, id, headers);
+  }
+
+  @Get('esign-envelopes')
+  listEsignEnvelopes(@CurrentActor() actor: RequestContextActor) {
+    return this.wave2Lifecycle.listEsignEnvelopes(actor);
+  }
+
+  @Post('esign-envelopes')
+  createEsignEnvelope(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createEsignEnvelopeSchema, rawBody);
+    return this.wave2Lifecycle.createEsignEnvelope(actor, body, headers);
+  }
+
+  @Post('esign-envelopes/:id/send-otp')
+  sendEsignOtp(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+  ) {
+    return this.wave2Lifecycle.sendEsignOtp(actor, id, headers);
+  }
+
+  @Post('esign-envelopes/:id/sign')
+  verifyAndSignEnvelope(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('id') id: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(verifyEsignOtpSchema, rawBody);
+    return this.wave2Lifecycle.verifyAndSignEnvelope(actor, id, body.otpCode, headers);
+  }
+
+  @Get('checklists')
+  listChecklists(@CurrentActor() actor: RequestContextActor) {
+    return this.wave2Lifecycle.listChecklists(actor);
+  }
+
+  @Post('checklists')
+  createChecklist(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(createLifecycleChecklistSchema, rawBody);
+    return this.wave2Lifecycle.createChecklist(actor, body, headers);
+  }
+
+  @Patch('checklists/tasks/:taskId')
+  updateChecklistTask(
+    @CurrentActor() actor: RequestContextActor,
+    @Headers() headers: Record<string, string | string[] | undefined>,
+    @Param('taskId') taskId: string,
+    @Body() rawBody: unknown,
+  ) {
+    const body = validateWithZod(updateChecklistTaskSchema, rawBody);
+    return this.wave2Lifecycle.updateChecklistTask(actor, taskId, body.status, headers);
+  }
+
+  @Get('lifecycle-alerts')
+  getLifecycleAlerts(@CurrentActor() actor: RequestContextActor) {
+    return this.wave2Lifecycle.getLifecycleAlerts(actor);
+  }
+
+  @Get('analytics/executive')
+  getExecutiveAnalytics(@CurrentActor() actor: RequestContextActor) {
+    return this.wave2Lifecycle.getExecutiveAnalytics(actor);
   }
 }

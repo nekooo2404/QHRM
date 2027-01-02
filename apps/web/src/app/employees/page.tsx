@@ -10,9 +10,11 @@ import {
   Building2,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Download,
   Eye,
   FileLock2,
+  FileSignature,
   FileSpreadsheet,
   Plus,
   Search,
@@ -36,6 +38,7 @@ import { SlideOverSheet } from '@/components/SlideOverSheet';
 import { SegmentedTabs } from '@/components/SegmentedTabs';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
+import { EsignContractsTab, LifecycleChecklistsTab } from '@/components/LifecycleWave2Tabs';
 
 const DOC_CATEGORY_LABELS: Record<HrDocumentCategory, string> = {
   CONTRACT: 'Hợp đồng lao động',
@@ -51,7 +54,7 @@ export default function EmployeesPage() {
   const { apiCtx, bootstrap, handleApiError } = useWorkspace();
   const queryClient = useQueryClient();
 
-  const [tab, setTab] = useState<'directory' | 'org' | 'vault'>('directory');
+  const [tab, setTab] = useState<'directory' | 'esign' | 'checklists' | 'org' | 'vault'>('directory');
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
   const [search, setSearch] = useState('');
@@ -279,6 +282,8 @@ export default function EmployeesPage() {
         onChange={setTab}
         items={[
           { id: 'directory', label: 'Danh sách', count: pagination.total, icon: Users },
+          { id: 'esign', label: 'Hợp đồng & Ký OTP', icon: FileSignature },
+          { id: 'checklists', label: 'Onboarding / Offboarding', icon: ClipboardList },
           { id: 'org', label: 'Sơ đồ phòng ban', count: departments.length, icon: Building2 },
           {
             id: 'vault',
@@ -290,6 +295,9 @@ export default function EmployeesPage() {
           },
         ]}
       />
+
+      {tab === 'esign' && <EsignContractsTab employees={employees} />}
+      {tab === 'checklists' && <LifecycleChecklistsTab employees={employees} />}
 
       {/* Directory Filter Bar */}
       {tab === 'directory' && (

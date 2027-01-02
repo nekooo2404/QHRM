@@ -631,3 +631,120 @@ export const bulkShiftRosterAssignSchema = z.object({
   workLocationId: z.string().uuid().nullable().optional(),
   note: z.string().trim().max(240).optional(),
 });
+
+// ============================================================================
+// Wave 2: Lifecycle Templates, OTP e-Sign, Checklists, Safe Formulas & Advances
+// ============================================================================
+
+export type DocumentTemplateCategory =
+  | 'PROBATION_CONTRACT'
+  | 'LABOR_CONTRACT'
+  | 'SALARY_ADDENDUM'
+  | 'APPOINTMENT_DECISION'
+  | 'TERMINATION_DECISION'
+  | 'HANDOVER_MINUTES';
+
+export type EContractSignStatus =
+  | 'DRAFT'
+  | 'PENDING_EMPLOYEE_OTP'
+  | 'PENDING_EMPLOYER_OTP'
+  | 'SIGNED'
+  | 'VOIDED';
+
+export type LifecycleChecklistType = 'ONBOARDING' | 'OFFBOARDING';
+export type ChecklistTaskOwnerTeam = 'HR' | 'IT' | 'ADMIN' | 'MANAGER' | 'EMPLOYEE';
+export type ChecklistTaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE' | 'SKIPPED';
+export type SalaryAdvanceStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'RECOVERED';
+export type AccountingStandard = 'TT200' | 'TT133';
+
+export const documentTemplateCategorySchema = z.enum([
+  'PROBATION_CONTRACT',
+  'LABOR_CONTRACT',
+  'SALARY_ADDENDUM',
+  'APPOINTMENT_DECISION',
+  'TERMINATION_DECISION',
+  'HANDOVER_MINUTES',
+]);
+
+export const createDocumentTemplateSchema = z.object({
+  legalEntityId: z.string().uuid().nullable().optional(),
+  code: z.string().trim().min(2).max(48),
+  name: z.string().trim().min(2).max(160),
+  category: documentTemplateCategorySchema,
+  bodyTemplate: z.string().trim().min(20).max(30_000),
+  active: z.boolean().default(true),
+});
+
+export const updateDocumentTemplateSchema = createDocumentTemplateSchema.partial();
+
+export const createEsignEnvelopeSchema = z.object({
+  employeeId: z.string().uuid(),
+  templateId: z.string().uuid().optional(),
+  documentTitle: z.string().trim().min(3).max(200),
+  category: documentTemplateCategorySchema,
+  effectiveDate: z.string().regex(isoDateRegex).optional(),
+  customBody: z.string().trim().max(30_000).optional(),
+  employerSignerEmail: z.string().trim().email().optional(),
+});
+
+export const verifyEsignOtpSchema = z.object({
+  otpCode: z.string().trim().regex(/^\d{6}$/, 'Mã OTP phải gồm đúng 6 chữ số.'),
+  signerRole: z.enum(['EMPLOYEE', 'EMPLOYER']).optional(),
+});
+
+export const createLifecycleChecklistSchema = z.object({
+  employeeId: z.string().uuid(),
+  checklistType: z.enum(['ONBOARDING', 'OFFBOARDING']),
+  title: z.string().trim().min(3).max(200).optional(),
+  targetDate: z.string().regex(isoDateRegex),
+});
+
+export const updateChecklistTaskSchema = z.object({
+  status: z.enum(['TODO', 'IN_PROGRESS', 'DONE', 'SKIPPED']),
+});
+
+export const createPayrollFormulaSchema = z.object({
+  legalEntityId: z.string().uuid().nullable().optional(),
+  code: z.string().trim().min(2).max(48),
+  name: z.string().trim().min(2).max(160),
+  direction: z.enum(['ADDITION', 'DEDUCTION']).default('ADDITION'),
+  taxTreatment: z.enum(['TAXABLE', 'NON_TAXABLE']).default('TAXABLE'),
+  expression: z.string().trim().min(1).max(600),
+  description: z.string().trim().max(400).optional(),
+  priority: z.coerce.number().int().min(0).max(1000).default(10),
+  active: z.boolean().default(true),
+});
+
+export const updatePayrollFormulaSchema = createPayrollFormulaSchema.partial();
+
+export const simulatePayrollFormulaSchema = z.object({
+  expression: z.string().trim().min(1).max(600),
+  variables: z
+    .object({
+      baseSalary: z.coerce.number().min(0).default(20_000_000),
+      standardWorkDays: z.coerce.number().min(1).max(31).default(22),
+      workedDays: z.coerce.number().min(0).max(31).default(22),
+      paidLeaveDays: z.coerce.number().min(0).max(31).default(0),
+      lateMinutes: z.coerce.number().min(0).max(10_000).default(0),
+      otWeekdayHours: z.coerce.number().min(0).max(300).default(0),
+      otWeekendHours: z.coerce.number().min(0).max(300).default(0),
+      otHolidayHours: z.coerce.number().min(0).max(300).default(0),
+      otNightHours: z.coerce.number().min(0).max(300).default(0),
+      dependentsCount: z.coerce.number().int().min(0).max(20).default(0),
+      taxableAllowance: z.coerce.number().min(0).default(0),
+      nonTaxableAllowance: z.coerce.number().min(0).default(0),
+    })
+    .optional(),
+});
+
+export const createSalaryAdvanceSchema = z.object({
+  requestedAmountVnd: z.coerce.number().int().min(100_000).max(500_000_000),
+  reason: z.string().trim().min(3).max(500),
+  periodYear: z.coerce.number().int().min(2020).max(2100).optional(),
+  periodMonth: z.coerce.number().int().min(1).max(12).optional(),
+});
+
+export const decideSalaryAdvanceSchema = z.object({
+  decision: z.enum(['APPROVE', 'REJECT']),
+  rejectionReason: z.string().trim().max(500).optional(),
+});

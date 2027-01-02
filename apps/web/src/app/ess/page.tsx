@@ -23,6 +23,7 @@ import { PayslipSheet } from '@/components/PayslipSheet';
 import { SlideOverSheet } from '@/components/SlideOverSheet';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/Skeletons';
+import { EssWave2Cards } from '@/components/EssWave2Cards';
 
 export default function EssPage() {
   const { apiCtx, bootstrap, handleApiError } = useWorkspace();
@@ -392,6 +393,9 @@ export default function EssPage() {
           </div>
         </section>
       )}
+
+      {/* Wave 2 ESS: OTP e-Sign Contracts & Salary Advance */}
+      <EssWave2Cards />
 
       {/* Personal Payslips */}
       <section className="apple-card p-6">
