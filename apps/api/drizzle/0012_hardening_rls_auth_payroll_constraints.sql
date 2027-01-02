@@ -9,13 +9,13 @@ RETURNS TABLE (
   employee_id UUID,
   enterprise_id UUID,
   enterprise_slug VARCHAR,
-  enterprise_name VARCHAR,
   legal_entity_id UUID,
   department_id UUID,
   email VARCHAR,
-  display_name TEXT,
+  first_name VARCHAR,
+  last_name VARCHAR,
   role VARCHAR,
-  employee_code VARCHAR
+  job_title VARCHAR
 )
 LANGUAGE sql
 SECURITY DEFINER
@@ -25,16 +25,16 @@ AS $$
     e.id AS employee_id,
     e.enterprise_id,
     ent.slug AS enterprise_slug,
-    ent.name AS enterprise_name,
     e.legal_entity_id,
     e.department_id,
     e.email,
-    (e.last_name || ' ' || e.first_name) AS display_name,
+    e.first_name,
+    e.last_name,
     e.role,
-    e.employee_code
+    e.job_title
   FROM employees e
-  INNER JOIN enterprises ent ON ent.id = e.enterprise_id
-  WHERE lower(e.email) = lower(p_email)
+  JOIN enterprises ent ON ent.id = e.enterprise_id
+  WHERE LOWER(e.email) = LOWER(p_email)
     AND e.status = 'ACTIVE'
   LIMIT 1;
 $$;
